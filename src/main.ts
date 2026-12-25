@@ -625,7 +625,21 @@ async function loadModel() {
   $("loading-title").textContent = "準備你的賽車。";
   $("loading-detail").textContent = "正在載入車模與材質…";
   try {
-    await world.assets.load();
+    await world.assets.load((progress) => {
+      const percent = Math.round(progress * 100);
+      $("loading-detail").textContent =
+        percent < 99 ? `賽車載入中… ${percent}%` : "正在準備賽車…";
+      const track = document.querySelector<HTMLElement>(".loading-track")!,
+        bar = track.querySelector<HTMLElement>("i")!;
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-label", "車模載入進度");
+      track.setAttribute("aria-valuenow", String(percent));
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      bar.style.animation = "none";
+      bar.style.transform = "none";
+      bar.style.width = `${percent}%`;
+    });
     world.syncCars(sim, 0, 0);
     $("model-loading").hidden = true;
     $("menu").inert = false;

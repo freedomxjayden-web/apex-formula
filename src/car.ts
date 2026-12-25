@@ -1,5 +1,6 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Driver } from "./simulation.ts";
 import { clamp } from "./track.ts";
@@ -28,18 +29,42 @@ function carbonTexture() {
 export class CarLibrary {
   private template: T.Group | null = null;
   status: "loading" | "ready" | "error" = "loading";
-  async load() {
+  async load(onProgress: (fraction: number) => void = () => {}) {
     this.status = "loading";
     try {
       const response = await fetch(
-        `${import.meta.env.BASE_URL}models/af07.glb`,
-        { signal: AbortSignal.timeout(25000) },
+        `${import.meta.env.BASE_URL}models/af07-race.glb`,
+        { signal: AbortSignal.timeout(90000) },
       );
       if (!response.ok) throw new Error("車模載入失敗");
-      const gltf = await new GLTFLoader().parseAsync(
-        await response.arrayBuffer(),
-        "",
-      );
+      let buffer: ArrayBuffer;
+      if (response.body) {
+        const reader = response.body.getReader(),
+          chunks: Uint8Array[] = [];
+        const total = Number(response.headers.get("content-length")) || 0;
+        let loaded = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.byteLength;
+            if (total) onProgress(Math.min(0.98, loaded / total));
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        const bytes = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        buffer = bytes.buffer;
+      } else buffer = await response.arrayBuffer();
+      const gltf = await new GLTFLoader()
+        .setMeshoptDecoder(MeshoptDecoder)
+        .parseAsync(buffer, "");
       for (const name of [
         "Body",
         "Helmet",
@@ -109,6 +134,17 @@ export class CarLibrary {
             for (const key of Object.keys(g.attributes))
               if (!["position", "normal", "uv"].includes(key))
                 g.deleteAttribute(key);
+            // Meshopt quantizes attributes into normalized integer arrays.
+            // Convert to floats before baking transforms or mixing UV sources.
+            for(const key of ['position','normal','uv']) {
+              const a=g.getAttribute(key);if(!a)continue;
+              const values=new Float32Array(a.count*a.itemSize);
+              for(let i=0;i<a.count;i++){
+                values[i*a.itemSize]=a.getX(i);values[i*a.itemSize+1]=a.getY(i);
+                if(a.itemSize>2)values[i*a.itemSize+2]=a.getZ(i);
+              }
+              g.setAttribute(key,new T.BufferAttribute(values,a.itemSize));
+            }
             return g.applyMatrix4(
               new T.Matrix4().multiplyMatrices(inverse, m.matrixWorld),
             );
@@ -125,6 +161,7 @@ export class CarLibrary {
         }
       }
       this.status = "ready";
+      onProgress(1);
     } catch (error) {
       this.status = "error";
       throw error;

@@ -1,13 +1,15 @@
 # AF–07 original model
 
 `af07.blend` is the editable native Blender file. `build_car.py` regenerates it and
-exports `public/models/af07.glb`. All geometry, lettering and paint are original;
+exports `output/af07-source.glb`. All geometry, lettering and paint are original;
 no F1 team model, logo or third-party 3D asset is included.
 
 Run using the Blender executable (macOS example):
 
 ```sh
 /Applications/Blender.app/Contents/MacOS/Blender -b --python art/build_car.py
+npx -y @gltf-transform/cli@4.5.1 meshopt output/af07-source.glb public/models/af07-race.glb --level medium
+npx -y @gltf-transform/cli@4.5.1 validate public/models/af07-race.glb
 ```
 
 The script also renders `output/model-preview.png`. The source keeps editable
@@ -33,4 +35,6 @@ Y yaw. Tyre rolling around +X cancels forward +Z velocity at the contact patch.
 
 At runtime the loader batches each material within its own animation node, then
 shares the resulting geometry between all eight cars. Team paint is independent;
-carbon weave is generated locally. No decoder/CDN requests are needed.
+carbon weave is generated locally. The Meshopt decoder is bundled with the game;
+no external decoder/CDN requests are needed. Compression retains animation pivots
+and reduces the model download from about 1.7 MB to 461 KB.
