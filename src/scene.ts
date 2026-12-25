@@ -616,9 +616,9 @@ export class World {
       this.camera.fov = 42;
     } else if (this.cockpit) {
       position = target.clone().addScaledVector(forward, -0.22);
-      position.y = 1.12;
+      position.y = 0.85;
       target.addScaledVector(forward, 35);
-      target.y = 1.0;
+      target.y = 0.84;
       this.camera.fov = 75 + p.speed * 0.08;
     } else {
       position = target

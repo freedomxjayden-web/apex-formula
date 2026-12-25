@@ -27,7 +27,7 @@ for (const heading of [0, Math.PI / 2, Math.PI, -Math.PI / 2])
         camera.position
           .copy(origin)
           .addScaledVector(forward, cockpit ? -0.22 : -9);
-        camera.position.y = cockpit ? 1.12 : 3.1;
+        camera.position.y = cockpit ? 0.85 : 3.1;
         camera.lookAt(origin.clone().addScaledVector(forward, 30));
         camera.updateMatrixWorld(true);
         const straight = s.player.speed * 0.2;

@@ -11,16 +11,16 @@ function carbonTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const c = canvas.getContext("2d")!;
-  c.fillStyle = "#22272a";
+  c.fillStyle = "#25292c";
   c.fillRect(0, 0, 128, 128);
   for (let y = 0; y < 128; y += 4)
     for (let x = 0; x < 128; x += 4) {
-      c.fillStyle = ((x + y) / 4) % 4 < 2 ? "#454b4c" : "#171c1e";
+      c.fillStyle = ((x + y) / 4) % 4 < 2 ? "#313639" : "#202528";
       c.fillRect(x, y, 3, 3);
     }
   const t = new T.CanvasTexture(canvas);
   t.wrapS = t.wrapT = T.RepeatWrapping;
-  t.repeat.set(6, 6);
+  t.repeat.set(14, 14);
   t.colorSpace = T.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
@@ -33,7 +33,7 @@ export class CarLibrary {
     this.status = "loading";
     try {
       const response = await fetch(
-        `${import.meta.env.BASE_URL}models/af07-race.glb`,
+        `${import.meta.env.BASE_URL}models/af07-nightfall.glb`,
         { signal: AbortSignal.timeout(90000) },
       );
       if (!response.ok) throw new Error("車模載入失敗");
@@ -83,6 +83,7 @@ export class CarLibrary {
         const material = object.material as T.MeshStandardMaterial;
         if (material.name === "CarbonWeave") {
           material.map = carbon;
+          material.color.setHex(0xb0b6ba);
           material.roughness = 0.43;
           material.metalness = 0.45;
         }
@@ -136,14 +137,16 @@ export class CarLibrary {
                 g.deleteAttribute(key);
             // Meshopt quantizes attributes into normalized integer arrays.
             // Convert to floats before baking transforms or mixing UV sources.
-            for(const key of ['position','normal','uv']) {
-              const a=g.getAttribute(key);if(!a)continue;
-              const values=new Float32Array(a.count*a.itemSize);
-              for(let i=0;i<a.count;i++){
-                values[i*a.itemSize]=a.getX(i);values[i*a.itemSize+1]=a.getY(i);
-                if(a.itemSize>2)values[i*a.itemSize+2]=a.getZ(i);
+            for (const key of ["position", "normal", "uv"]) {
+              const a = g.getAttribute(key);
+              if (!a) continue;
+              const values = new Float32Array(a.count * a.itemSize);
+              for (let i = 0; i < a.count; i++) {
+                values[i * a.itemSize] = a.getX(i);
+                values[i * a.itemSize + 1] = a.getY(i);
+                if (a.itemSize > 2) values[i * a.itemSize + 2] = a.getZ(i);
               }
-              g.setAttribute(key,new T.BufferAttribute(values,a.itemSize));
+              g.setAttribute(key, new T.BufferAttribute(values, a.itemSize));
             }
             return g.applyMatrix4(
               new T.Matrix4().multiplyMatrices(inverse, m.matrixWorld),
