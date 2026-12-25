@@ -8,8 +8,8 @@ Run using the Blender executable (macOS example):
 
 ```sh
 /Applications/Blender.app/Contents/MacOS/Blender -b --python art/build_car.py
-npx -y @gltf-transform/cli@4.5.1 meshopt output/af07-source.glb public/models/af07-nightfall.glb --level medium
-npx -y @gltf-transform/cli@4.5.1 validate public/models/af07-nightfall.glb
+npx -y @gltf-transform/cli@4.5.1 meshopt output/af07-source.glb public/models/af07-driver.glb --level medium
+npx -y @gltf-transform/cli@4.5.1 validate public/models/af07-driver.glb
 ```
 
 This model replaces the earlier rounded red car. Its low proportions follow
@@ -46,3 +46,5 @@ carbon weave is generated locally. The Meshopt decoder is bundled with the game;
 no external decoder/CDN requests are needed. Compression retains animation pivots
 and retains all wheel and cockpit pivots. Use the CLI output to inspect the
 compressed download size after rebuilding.
+
+V1.3 driver joints: `UpperArm_L/R`, `Forearm_L/R`, `Hand_L/R`, `Wrist_L/R`, `Finger_L/R_0..3`, `Thumb_L/R`. Hands are wheel children; analytic two-segment arm IK reaches the wrist. Finger pose forms a fixed grasp, with a short index movement on shifting. `FrontAero` isolates damage visibility.

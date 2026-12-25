@@ -240,22 +240,76 @@ tube('HaloPillar',[(0,.56,.76),(0,.935,.54)],.019,carbon)
 for side in [-1,1]:
     tube('HaloRedPinstripe',[(side*.3,.94,.1),(side*.24,.95,.25),(side*.13,.95,.43)],.004,red)
 
+# Articulated seated driver, real hand silhouette and five curled fingers.
+suit=material('NomexSuit',(.035,.041,.05),.03,.83)
+seam=material('SuitStitching',(.2,.22,.24),0,.78)
+glove=material('NomexGlove',(.11,.12,.13),.01,.79)
+gripmat=material('GloveGrip',(.027,.03,.035),0,.94)
 helmet=empty('Helmet',body)
-ellipsoid('HelmetShell',(0,.79,-.22),(.17,.19,.19),helmet_mat,helmet)
-ellipsoid('Visor',(0,.8,-.045),(.15,.047,.023),visor,helmet)
-tube('HelmetAccent',[(0,.91,-.36),(0,.979,-.22),(0,.9,-.05)],.01,red,helmet)
+ellipsoid('HelmetShell',(0,.79,-.22),(.164,.19,.195),helmet_mat,helmet)
+# Separate shell edge, thick visor, hinge hardware, vents and tear-off studs.
+ellipsoid('Visor',(0,.806,-.044),(.151,.052,.029),visor,helmet)
+tube('VisorGasket',[(-.147,.817,-.075),(-.105,.857,-.044),(0,.865,-.032),(.105,.857,-.044),(.147,.817,-.075)],.005,black,helmet)
+tube('ChinGuard',[(-.12,.739,-.065),(0,.711,-.031),(.12,.739,-.065)],.007,carbon,helmet)
+tube('HelmetAccent',[(0,.91,-.36),(0,.979,-.22),(0,.9,-.05)],.008,red,helmet)
+for side in [-1,1]:
+    ellipsoid('VisorHinge',(side*.151,.802,-.095),(.007,.015,.015),rim,helmet)
+    ellipsoid('TearOffPin',(side*.107,.824,-.015),(.005,.005,.003),rim,helmet)
+    for j in range(3):cube('HelmetVent',(.024,.006,.004),(side*(.029+j*.022),.902,-.072),black,helmet,.002)
+    tube('HelmetLowerSeal',[(side*.13,.68,-.31),(side*.15,.684,-.17),(side*.1,.697,-.065)],.005,black,helmet)
+# Seated torso and legs are appropriately concealed by the monocoque.
+ellipsoid('DriverTorso',(0,.49,-.32),(.19,.19,.18),suit)
+for side,suffix in [(1,'L'),(-1,'R')]:
+    ellipsoid('DriverThigh',(side*.087,.27,.05),(.077,.075,.25),suit)
+    tube('DriverCalf',[(side*.083,.25,.24),(side*.07,.22,.58)],.048,suit)
+    ellipsoid('RaceBoot',(side*.07,.235,.7),(.049,.055,.13),black)
+    tube('TrouserSeam',[(side*.13,.31,-.06),(side*.13,.305,.21),(side*.105,.26,.5)],.002,seam)
+    # HANS shoulder yoke and tethers restrict helmet motion.
+    tube('HANSYoke',[(side*.16,.645,-.5),(side*.18,.67,-.36),(side*.15,.64,-.18)],.022,carbon)
+    tube('HANSTether',[(side*.14,.735,-.28),(side*.18,.66,-.43)],.004,black)
+    tube('ShoulderBelt',[(side*.1,.67,-.51),(side*.12,.59,-.22),(side*.055,.435,-.08)],.021,red)
+    tube('LapBelt',[(side*.16,.39,-.23),(side*.06,.425,-.08)],.018,red)
+    cube('BeltAdjuster',(.042,.022,.034),(side*.11,.567,-.16),rim,bevel=.004)
+    # Arm meshes authored along local +Y. Runtime analytic IK positions joints.
+    shoulder=empty('Shoulder_'+suffix,body,(side*.145,.605,-.22))
+    upper=empty('UpperArm_'+suffix,body,(side*.145,.605,-.22))
+    fore=empty('Forearm_'+suffix,body,(side*.2,.49,-.03))
+    ellipsoid('SuitUpperArm',(0,.09,0),(.052,.115,.05),suit,upper)
+    ellipsoid('SuitForearm',(0,.1,0),(.043,.115,.039),suit,fore)
+    for part,length,width in [(upper,.2,.043),(fore,.21,.035)]:
+        tube('ArmSeam',[(-width*.6,.01,.028),(-width,.08,.032),(-width*.7,length,.027)],.002,seam,part)
+        for j in range(3):tube('ElbowFabricFold',[(-width,.027+j*.012,0),(0,.03+j*.012,.039),(width,.027+j*.012,0)],.0025,seam,part)
+    ellipsoid('ShoulderPatch',(0,.008,.037),(.031,.028,.003),red,upper)
 steering=empty('SteeringWheel',body,(0,.625,.2))
 tube('SteeringGrip',[(-.145,.044,0),(-.17,-.015,0),(-.11,-.071,0),(.11,-.071,0),(.17,-.015,0),(.145,.044,0),(-.145,.044,0)],.019,carbon,steering)
 cube('SteeringFace',(.22,.1,.014),(0,-.005,.001),carbon,steering,.012)
 cube('SteeringDisplay',(.115,.045,.002),(0,.015,.01),visor,steering,.002)
 for i in range(8):ellipsoid('ShiftLED',(-.07+i*.02,.055,.014),(.005,.005,.003),gold if i<5 else red,steering)
-for side in [-1,1]:
+for side,suffix in [(1,'L'),(-1,'R')]:
     for i in range(3):ellipsoid('SteeringButton',(side*(.09 if i<2 else .05),-.005-i*.02,.015),(.008,.008,.004),red if i==0 else white,steering)
-    ellipsoid('DriverShoulder',(side*.145,.605,-.22),(.08,.08,.085),black)
-    tube('DriverArm',[(side*.15,.6,-.2),(side*.2,.5,-.03),(side*.15,.59,.19)],.042,black)
-    ellipsoid('DriverGlove',(side*.15,.6,.2),(.034,.037,.04),black)
-    tube('GloveAccent',[(side*.13,.62,.225),(side*.16,.63,.225)],.006,red)
-
+    hand=empty('Hand_'+suffix,steering,(side*.153,-.005,-.022))
+    wrist=empty('Wrist_'+suffix,hand,(side*.008,-.018,-.04))
+    # Broad palm, defined thenar pad and long gauntlet cuff.
+    ellipsoid('GlovePalm',(side*.009,-.002,-.012),(.028,.046,.021),glove,hand)
+    ellipsoid('ThenarPad',(-side*.008,-.019,.001),(.018,.023,.015),gripmat,hand)
+    loft('GloveCuff',[(-.076,side*.012,-.018,.026,.027),(-.048,side*.012,-.014,.028,.03),(-.027,side*.01,-.011,.024,.028)],glove,hand,n=16)
+    tube('CuffPiping',[(-.015,-.041,-.05),(side*.012,-.045,-.05),(.029,-.04,-.05)],.002,red,hand)
+    for j in range(4):
+        y=.029-j*.019;radius=.0078 if j<2 else .0066
+        finger=empty('Finger_'+suffix+'_'+str(j),hand,(0,y,0))
+        # Three phalanges curl around the wheel's rubber grip.
+        points=[(side*.021,0,-.013),(side*.033,-.001,.003),(side*.025,-.003,.025),(side*.004,-.005,.032),(-side*.009,-.006,.022)]
+        tube('FingerPhalanges',points,radius,glove,finger)
+        for k in [1,2]:ellipsoid('FingerKnuckle',points[k],(radius*1.12,radius*1.1,radius*1.12),glove,finger)
+        tube('FingerSeam',[(side*.025,.004,-.01),(side*.037,.004,.008),(side*.023,.003,.029)],.0012,seam,finger)
+        tube('PalmGripStrip',[(side*.006,-.006,.033),(-side*.008,-.006,.025)],.003,gripmat,finger)
+    thumb=empty('Thumb_'+suffix,hand)
+    tube('ThumbPhalanges',[(-side*.013,-.022,-.012),(-side*.026,-.025,.002),(-side*.023,-.017,.019),(-side*.009,-.012,.023)],.010,glove,thumb)
+    ellipsoid('ThumbKnuckle',(-side*.024,-.024,.001),(.012,.012,.012),glove,thumb)
+    tube('GloveBackSeam',[(side*.008,.035,-.032),(side*.015,0,-.035),(side*.014,-.035,-.038)],.0018,seam,hand)
+    cube('GloveLogo',(.018,.018,.002),(side*.011,.01,-.034),red,hand,.002)
+    panel('ShiftPaddle',[(side*.11,.027,-.04),(side*.13,-.028,-.045),(side*.085,-.043,-.04),(side*.08,.024,-.037)],carbon,.004,steering)
+cube('HarnessBuckle',(.06,.04,.025),(0,.432,-.07),rim,bevel=.006)
 # 18-inch aero wheel covers, broader rear tyres and nonrotating brake duct hardware.
 for axle,z in [('F',1.62),('R',-1.91)]:
     for side,suffix in [(-1,'R'),(1,'L')]:
@@ -300,12 +354,16 @@ for axle,z in [('F',1.62),('R',-1.91)]:
         # Modern over-wheel wake deflector attached to upright, not spinning tyre.
         panel('WheelWakeDeflector',[(side*.69,.45,z+.18),(side*.71,.66,z-.04),(side*.79,.73,z-.17),(side*.8,.7,z-.22),(side*.75,.6,z-.05),(side*.73,.43,z+.13)],carbon,.005)
 
+frontAero=empty('FrontAero',body)
+for o in list(collection.objects):
+    if o.parent==body and any(tag in o.name for tag in ['FrontWing','FlapAdjuster']):o.parent=frontAero
+# A dedicated helmet/cockpit closeup for inspecting hand anatomy.
 # Small original identification, minimal silver markings with red accents.
 text('NoseNumber','07',(0,.46,1.25),.115,white,rotation=(0,0,math.pi))
 text('RearWingWordmark','A P E X',(0,.933,-2.5),.075,white,rotation=(0,0,math.pi))
 root['design']='NIGHTFALL / SF-24-inspired proportions, original geometry and livery'
 root['dimensions_note']='5.5 m long, 2.0 m wide, 1.1 m high; 3.53 m wheelbase; tyre radius 0.367 m'
-root['animation_contract']='Body; Helmet; SteeringWheel; Steer_FL/FR/RL/RR; Spin_FL/FR/RL/RR'
+root['animation_contract']='Body; Helmet; SteeringWheel; Hand_L/R; Wrist_L/R; UpperArm_L/R; Forearm_L/R; Finger_L/R_0..3; Thumb_L/R; Steer_FL/FR/RL/RR; Spin_FL/FR/RL/RR'
 
 # Topology clean-up, per-corner smooth normals on aerodynamic surfaces.
 import bmesh
@@ -342,5 +400,7 @@ for name,pos,ortho in [('clay-side',(9,0,1),6.2),('clay-front',(0,-9,1),3.2),('c
     camera_at(pos,ortho=ortho);scene.render.filepath=str(out/f'{name}.png');bpy.ops.render.render(write_still=True)
 layer.material_override=None
 camera_at((6,-8,3.6));scene.render.filepath=str(out/'model-preview.png');bpy.ops.render.render(write_still=True)
+camera_at((.75,-1.4,1.2),target=(0,-.05,.61));camera.data.lens=62;scene.render.filepath=str(out/'driver-closeup.png');bpy.ops.render.render(write_still=True)
+camera.data.lens=55
 camera_at((-6,7,3));scene.render.filepath=str(out/'model-rear.png');bpy.ops.render.render(write_still=True)
 print('NIGHTFALL_EXPORT',json.dumps({'objects':len(collection.objects),'glb_bytes':(out/'af07-source.glb').stat().st_size}))

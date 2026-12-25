@@ -51,6 +51,15 @@ export class RaceEffects {
   private previousPlayer: Driver | null = null;
   private previousTime = 0;
   private seed = 7919;
+  private lastCrashes = new Int32Array(8);
+  private bursts: {
+    root: T.Group;
+    fire: T.Mesh;
+    light: T.PointLight;
+    age: number;
+    active: boolean;
+    parts: { mesh: T.Mesh; velocity: T.Vector3 }[];
+  }[] = [];
   quality = "high";
   stats = { smoke: 0, dust: 0, sparks: 0, marks: 0, active: 0 };
   constructor(scene: T.Scene) {
@@ -102,6 +111,33 @@ export class RaceEffects {
     this.marks.frustumCulled = false;
     this.marks.instanceMatrix.setUsage(T.DynamicDrawUsage);
     scene.add(this.marks);
+    const geo = new T.IcosahedronGeometry(1, 1),
+      fragment = new T.BoxGeometry(0.18, 0.035, 0.35);
+    for (let i = 0; i < 8; i++) {
+      const root = new T.Group(),
+        fire = new T.Mesh(
+          geo,
+          new T.MeshBasicMaterial({
+            color: 0xff981e,
+            transparent: true,
+            opacity: 0.9,
+            depthWrite: false,
+          }),
+        ),
+        light = new T.PointLight(0xff631a, 0, 18);
+      root.add(fire, light);
+      const parts = Array.from({ length: 8 }, () => {
+        const mesh = new T.Mesh(
+          fragment,
+          new T.MeshStandardMaterial({ color: 0x24282a, roughness: 0.6 }),
+        );
+        root.add(mesh);
+        return { mesh, velocity: new T.Vector3() };
+      });
+      root.visible = false;
+      scene.add(root);
+      this.bursts.push({ root, fire, light, age: 0, active: false, parts });
+    }
     this.reset();
   }
   private random() {
@@ -109,6 +145,11 @@ export class RaceEffects {
     return this.seed / 4294967296;
   }
   reset() {
+    this.lastCrashes.fill(0);
+    for (const b of this.bursts) {
+      b.root.visible = false;
+      b.active = false;
+    }
     for (const p of this.particles) p.life = 0;
     this.markLife.fill(0);
     this.emissions.fill(0);
@@ -174,6 +215,73 @@ export class RaceEffects {
     );
     this.previousTime = sim.time;
     if (dt > 0) {
+      for (const d of sim.drivers) {
+        if (d.crashCount > this.lastCrashes[d.id]) {
+          this.lastCrashes[d.id] = d.crashCount;
+          const b = this.bursts[d.id];
+          b.active = true;
+          b.age = 0;
+          b.root.position.set(d.x, 0.4, d.z);
+          b.root.visible = true;
+          b.parts.forEach((part, i) => {
+            part.mesh.position.set(0, 0, 0);
+            part.mesh.visible = this.quality === "high" || i < 3;
+            part.velocity.set(
+              (this.random() - 0.5) * 10,
+              2 + this.random() * 5,
+              (this.random() - 0.5) * 10,
+            );
+          });
+        }
+        if (!d.crashed && this.bursts[d.id].active) {
+          this.bursts[d.id].active = false;
+          this.bursts[d.id].root.visible = false;
+        }
+      }
+      for (const b of this.bursts) {
+        if (!b.active) continue;
+        b.age += dt;
+        b.fire.visible = b.age < 0.85;
+        b.fire.scale.setScalar(
+          0.2 + Math.sin(Math.min(1, b.age / 0.85) * Math.PI) * 2.2,
+        );
+        (b.fire.material as T.MeshBasicMaterial).opacity = Math.max(
+          0,
+          0.95 - b.age,
+        );
+        b.light.intensity =
+          reduced || this.quality !== "high"
+            ? 0
+            : Math.max(0, 14 * (1 - b.age / 0.5));
+        for (const p of b.parts) {
+          p.velocity.y -= 9.81 * dt;
+          p.mesh.position.addScaledVector(p.velocity, dt);
+          if (p.mesh.position.y < -0.32) {
+            p.mesh.position.y = -0.32;
+            p.velocity.multiplyScalar(0.6);
+            p.velocity.y = Math.abs(p.velocity.y) * 0.25;
+          }
+          p.mesh.rotation.x += dt * 4;
+          p.mesh.rotation.z += dt * 3;
+        }
+        if (b.age < 5 && this.random() < dt * 25) {
+          const d = sim.drivers[this.bursts.indexOf(b)];
+          if (d) {
+            this.emit(d, 4);
+            const p = this.particles[(this.cursor - 1 + CAPACITY) % CAPACITY];
+            p.x = d.x + (this.random() - 0.5);
+            p.z = d.z + (this.random() - 0.5);
+            p.y = 0.7;
+            p.maxLife = p.life = 2.5;
+            p.size = 0.7;
+            p.vy = 1.3;
+          }
+        }
+        if (b.age > 7) {
+          b.active = false;
+          b.root.visible = false;
+        }
+      }
       this.markTimer += dt;
       const stamp = this.markTimer > 0.055;
       for (const d of sim.drivers) {
@@ -255,7 +363,8 @@ export class RaceEffects {
           : Math.sin((Math.PI * p.life) / p.maxLife) *
               (p.kind === 2 ? 0.95 : 0.33),
       );
-      if (p.kind === 0) tint.setXYZ(i, 0.72, 0.76, 0.78);
+      if (p.kind === 4) tint.setXYZ(i, 0.1, 0.11, 0.12);
+      else if (p.kind === 0) tint.setXYZ(i, 0.72, 0.76, 0.78);
       else if (p.kind === 1) tint.setXYZ(i, 0.65, 0.52, 0.33);
       else tint.setXYZ(i, 3.5, 1.7, 0.25);
       if (p.life > 0) active++;

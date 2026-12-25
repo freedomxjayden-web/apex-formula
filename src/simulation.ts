@@ -48,6 +48,17 @@ export interface Driver {
   impactForce: number;
   wheelTravel: number;
   recovery: number;
+  lateralSpeed: number;
+  yawRate: number;
+  wheelSlip: number;
+  locked: boolean;
+  crashed: boolean;
+  crashAt: number;
+  crashCount: number;
+  penalty: number;
+  protectedUntil: number;
+  damage: number;
+  contactCooldown: number;
 }
 export const LAPS = 3;
 export const DT = 1 / 120;
@@ -77,6 +88,7 @@ export class Simulation {
   messageUntil = 0;
   bestRecord: number | null = null;
   recordChanged = false;
+  assists = true;
   constructor() {
     this.reset("race");
     this.phase = "menu";
@@ -125,6 +137,17 @@ export class Simulation {
         impactForce: 0,
         wheelTravel: 0,
         recovery: 0,
+        lateralSpeed: 0,
+        yawRate: 0,
+        wheelSlip: 0,
+        locked: false,
+        crashed: false,
+        crashAt: 0,
+        crashCount: 0,
+        penalty: 0,
+        protectedUntil: 0,
+        damage: 0,
+        contactCooldown: 0,
       };
     });
   }
@@ -142,9 +165,26 @@ export class Simulation {
     this.messageUntil = this.time + seconds;
   }
   recover(driver = this.player) {
+    if (driver.crashed && this.time - driver.crashAt < 1.5) return;
+    const wasCrashed = driver.crashed;
     // Move back along the current lap, never award checkpoints or forward progress.
     const distance = driver.distance - 5;
-    const p = at(distance, driver.id === 0 ? 0 : driver.lane);
+    let lane = driver.id === 0 ? 0 : driver.lane;
+    for (const candidate of [lane, -4.8, 4.8, 0]) {
+      const point = at(distance, candidate);
+      if (
+        !this.drivers.some(
+          (d) =>
+            d !== driver &&
+            !d.finished &&
+            Math.hypot(d.x - point.x, d.z - point.z) < 7,
+        )
+      ) {
+        lane = candidate;
+        break;
+      }
+    }
+    const p = at(distance, lane);
     driver.x = p.x;
     driver.z = p.z;
     driver.heading = p.heading;
@@ -158,7 +198,31 @@ export class Simulation {
     driver.skid = 0;
     driver.impactForce = 0;
     driver.recovery++;
+    driver.lateralSpeed = 0;
+    driver.yawRate = 0;
+    driver.locked = false;
+    driver.wheelSlip = 0;
+    driver.crashed = false;
+    driver.damage = 0;
+    driver.protectedUntil = this.time + 3;
+    if (wasCrashed && this.mode === "race") driver.penalty += 5;
     if (driver.id === 0) this.announce("已返回賽道 · 此圈不計成績");
+  }
+  crash(d: Driver, force: number) {
+    if (d.crashed || d.finished || this.time < d.protectedUntil) return;
+    d.crashed = true;
+    d.crashAt = this.time;
+    d.crashCount++;
+    d.speed = 0;
+    d.lateralSpeed = 0;
+    d.yawRate = 0;
+    d.throttle = 0;
+    d.skid = 0;
+    d.valid = false;
+    d.damage = 1;
+    d.impactForce = Math.max(d.impactForce, force);
+    d.impacts++;
+    if (d.id === 0) this.announce("嚴重撞擊 · 車輛失去動力", 3);
   }
   aiInput(d: Driver): Input {
     const look = 8 + d.speed * 0.42;
@@ -166,7 +230,11 @@ export class Simulation {
     for (const other of this.drivers) {
       if (other === d || other.finished) continue;
       const gap = wrap(other.distance - d.distance, LENGTH);
-      if (gap < 32 && gap > 0 && Math.abs(other.offset - d.offset) < 3.2) {
+      if (
+        gap < (other.crashed ? 70 : 32) &&
+        gap > 0 &&
+        Math.abs(other.offset - d.offset) < (other.crashed ? 6 : 3.2)
+      ) {
         lane = other.offset >= 0 ? -4.6 : 4.6;
         break;
       }
@@ -188,6 +256,13 @@ export class Simulation {
       );
     }
     if (Math.abs(d.offset) > HALF_WIDTH - 1) target = Math.min(target, 23);
+    for (const other of this.drivers)
+      if (
+        other !== d &&
+        other.crashed &&
+        wrap(other.distance - d.distance, LENGTH) < 55
+      )
+        target = Math.min(target, 22);
     return {
       steer,
       throttle: d.speed < target ? 1 : 0,
@@ -208,6 +283,19 @@ export class Simulation {
     this.time += dt;
     for (const d of this.drivers) {
       if (d.finished) continue;
+      if (d.crashed) {
+        if (d.id > 0 && this.time - d.crashAt > 4) this.recover(d);
+        continue;
+      }
+      if (d.protectedUntil > 0 && this.time >= d.protectedUntil) {
+        if (
+          this.drivers.some(
+            (o) =>
+              o !== d && !o.finished && Math.hypot(o.x - d.x, o.z - d.z) < 6,
+          )
+        )
+          d.protectedUntil = this.time + 0.2;
+      }
       this.integrate(d, d.id === 0 ? input : this.aiInput(d), dt);
       this.updateProgress(d);
       if (d.id > 0) {
@@ -219,10 +307,12 @@ export class Simulation {
     if (this.mode === "race" && this.player.finished) this.phase = "finished";
   }
   integrate(d: Driver, input: Input, dt: number) {
+    if (d.crashed) return;
     const previousSpeed = d.speed;
     d.throttle = clamp(input.throttle, 0, 1);
     d.brake = clamp(input.brake, 0, 1);
     d.impactForce = Math.max(0, d.impactForce - dt * 45);
+    d.contactCooldown = Math.max(0, d.contactCooldown - dt);
     d.steer += (clamp(input.steer, -1, 1) - d.steer) * Math.min(1, dt * 7);
     const off = Math.abs(d.offset);
     const surface =
@@ -231,7 +321,21 @@ export class Simulation {
         : off > HALF_WIDTH + 0.5
           ? "grass"
           : "road";
-    const grip = surface === "road" ? 1 : surface === "grass" ? 0.48 : 0.32;
+    const assisted = this.assists || d.id > 0;
+    const grip =
+      (surface === "road" ? 1 : surface === "grass" ? 0.48 : 0.32) *
+      (1 - d.damage * 0.22);
+    d.wheelSlip =
+      d.throttle > 0.8 && d.speed < 23
+        ? clamp(
+            ((23 - d.speed) / 23) *
+              (surface === "road" ? 0.48 : 1.2) *
+              (assisted ? 0.25 : 1),
+            0,
+            1,
+          )
+        : 0;
+    d.locked = !assisted && d.brake > 0.85 && d.speed > 16;
     const acceleration =
       Math.max(4.0, 17.5 - d.speed * 0.13) * clamp(input.throttle, 0, 1);
     const drag =
@@ -240,7 +344,10 @@ export class Simulation {
       (surface === "road" ? 0 : surface === "grass" ? 5.2 : 12);
     d.speed = clamp(
       d.speed +
-        (acceleration - clamp(input.brake, 0, 1) * 31 * grip - drag) * dt,
+        (acceleration * (1 - d.wheelSlip * 0.35) -
+          clamp(input.brake, 0, 1) * 31 * grip * (d.locked ? 0.72 : 1) -
+          drag) *
+          dt,
       0,
       91,
     );
@@ -249,7 +356,19 @@ export class Simulation {
     const turn = -(d.speed / 3.5) * Math.tan(d.steer * 0.43);
     const lateralLimit =
       ((13 + d.speed * d.speed * 0.0024) * grip) / Math.max(d.speed, 1);
-    d.heading += clamp(turn, -lateralLimit, lateralLimit) * dt;
+    const demanded =
+      clamp(turn, -lateralLimit, lateralLimit) * (d.locked ? 0.3 : 1);
+    d.yawRate += (demanded - d.yawRate) * Math.min(1, dt * (assisted ? 16 : 6));
+    const excess = Math.max(0, Math.abs(turn) - lateralLimit);
+    const instability = (!assisted ? 1 : 0.14) * (surface === "road" ? 1 : 1.5);
+    d.yawRate += Math.sign(turn) * excess * instability * dt * 0.7;
+    const headingBefore = d.heading;
+    d.heading += d.yawRate * dt;
+    // Preserve inertia in world space while chassis rotates: real lateral velocity.
+    const desiredLateral = -d.speed * Math.sin(d.heading - headingBefore);
+    d.lateralSpeed += desiredLateral * (assisted ? 0.35 : 1);
+    d.lateralSpeed *= Math.exp(-dt * grip * (assisted ? 10 : 2.5));
+    d.lateralSpeed = clamp(d.lateralSpeed, -24, 24);
     d.skid =
       surface === "road"
         ? clamp(
@@ -260,9 +379,23 @@ export class Simulation {
             1,
           )
         : 0;
+    d.skid = clamp(
+      Math.max(
+        d.skid,
+        Math.abs(d.lateralSpeed) / 7,
+        d.locked ? 0.8 : 0,
+        d.wheelSlip,
+      ),
+      0,
+      1,
+    );
     d.wheelTravel += d.speed * dt;
-    d.x += Math.sin(d.heading) * d.speed * dt;
-    d.z += Math.cos(d.heading) * d.speed * dt;
+    d.x +=
+      (Math.sin(d.heading) * d.speed + Math.cos(d.heading) * d.lateralSpeed) *
+      dt;
+    d.z +=
+      (Math.cos(d.heading) * d.speed - Math.sin(d.heading) * d.lateralSpeed) *
+      dt;
     const n = nearest(d.x, d.z, d.distance);
     d.offset = n.offset;
     if (Math.abs(n.offset) > WALL - 1.2) {
@@ -270,12 +403,23 @@ export class Simulation {
         limit = WALL - 1.25;
       d.x = n.x + Math.cos(n.heading) * limit * side;
       d.z = n.z - Math.sin(n.heading) * limit * side;
+      const normalSpeed = Math.abs(
+        Math.sin(d.heading - n.heading) * previousSpeed + d.lateralSpeed,
+      );
+      if (normalSpeed > 22) {
+        this.crash(d, normalSpeed);
+        return;
+      }
       const inward = n.heading - side * 0.12;
       d.heading += angleDiff(inward, d.heading) * 0.3;
       d.speed *= 0.66;
       d.impactForce = Math.max(d.impactForce, previousSpeed * 0.55);
       d.impacts++;
       d.offset = side * limit;
+      d.lateralSpeed = -side * Math.min(3, normalSpeed * 0.15);
+      d.yawRate *= 0.35;
+      if (normalSpeed > 7)
+        d.damage = clamp(d.damage + normalSpeed * 0.008, 0, 0.75);
     }
     d.acceleration = (d.speed - previousSpeed) / dt;
     if (Math.abs(d.offset) > HALF_WIDTH + 1.5) {
@@ -323,7 +467,7 @@ export class Simulation {
       d.valid = true;
       if (this.mode === "race" && d.laps > LAPS) {
         d.finished = true;
-        d.finishTime = this.time;
+        d.finishTime = this.time + d.penalty;
       }
     }
     // Cars start just behind the timing line, not after a completed lap.
@@ -339,19 +483,67 @@ export class Simulation {
       for (let j = i + 1; j < this.drivers.length; j++) {
         const a = this.drivers[i],
           b = this.drivers[j];
-        if (a.finished || b.finished) continue;
+        if (
+          a.finished ||
+          b.finished ||
+          this.time < a.protectedUntil ||
+          this.time < b.protectedUntil
+        )
+          continue;
         const dx = b.x - a.x,
           dz = b.z - a.z;
         // Ellipse in the leading car's frame: open-wheel cars are long and narrow.
         const side = dx * Math.cos(a.heading) - dz * Math.sin(a.heading);
         const forward = dx * Math.sin(a.heading) + dz * Math.cos(a.heading);
         if ((side / 2.4) ** 2 + (forward / 5.2) ** 2 >= 1) continue;
-        const length = Math.max(0.01, Math.hypot(dx, dz));
-        const push = 0.11;
-        a.x -= (dx / length) * push;
-        a.z -= (dz / length) * push;
-        b.x += (dx / length) * push;
-        b.z += (dz / length) * push;
+        const length = Math.max(0.01, Math.hypot(dx, dz)),
+          nx = length < 0.02 ? Math.cos(a.heading) : dx / length,
+          nz = length < 0.02 ? -Math.sin(a.heading) : dz / length;
+        const avx =
+            Math.sin(a.heading) * a.speed +
+            Math.cos(a.heading) * a.lateralSpeed,
+          avz =
+            Math.cos(a.heading) * a.speed -
+            Math.sin(a.heading) * a.lateralSpeed;
+        const bvx =
+            Math.sin(b.heading) * b.speed +
+            Math.cos(b.heading) * b.lateralSpeed,
+          bvz =
+            Math.cos(b.heading) * b.speed -
+            Math.sin(b.heading) * b.lateralSpeed;
+        const closing = Math.max(0, (avx - bvx) * nx + (avz - bvz) * nz);
+        const push = 0.12;
+        if (!a.crashed) {
+          a.x -= nx * push;
+          a.z -= nz * push;
+        }
+        if (!b.crashed) {
+          b.x += nx * push;
+          b.z += nz * push;
+        }
+        if (closing > 24) {
+          this.crash(a, closing);
+          this.crash(b, closing);
+          continue;
+        }
+        if (closing > 3 && a.contactCooldown <= 0 && b.contactCooldown <= 0) {
+          for (const [d, sign] of [
+            [a, -1],
+            [b, 1],
+          ] as const) {
+            if (d.crashed) continue;
+            d.lateralSpeed +=
+              sign *
+              closing *
+              0.14 *
+              (nx * Math.cos(d.heading) - nz * Math.sin(d.heading));
+            d.yawRate += sign * side * 0.08;
+            d.damage = clamp(d.damage + closing * 0.006, 0, 0.75);
+            d.impactForce = Math.max(d.impactForce, closing);
+            d.impacts++;
+            d.contactCooldown = 0.3;
+          }
+        }
         const speed = Math.min(a.speed, b.speed);
         if (forward > 0) a.speed = Math.min(a.speed, speed + 0.5);
         else b.speed = Math.min(b.speed, speed + 0.5);

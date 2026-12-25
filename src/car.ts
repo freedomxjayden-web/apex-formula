@@ -33,7 +33,7 @@ export class CarLibrary {
     this.status = "loading";
     try {
       const response = await fetch(
-        `${import.meta.env.BASE_URL}models/af07-nightfall.glb`,
+        `${import.meta.env.BASE_URL}models/af07-driver.glb`,
         { signal: AbortSignal.timeout(90000) },
       );
       if (!response.ok) throw new Error("車模載入失敗");
@@ -69,6 +69,15 @@ export class CarLibrary {
         "Body",
         "Helmet",
         "SteeringWheel",
+        "Hand_L",
+        "Hand_R",
+        "Wrist_L",
+        "Wrist_R",
+        "UpperArm_L",
+        "UpperArm_R",
+        "Forearm_L",
+        "Forearm_R",
+        "FrontAero",
         ...wheels.flatMap((w) => [`Steer_${w}`, `Spin_${w}`]),
       ]) {
         if (!gltf.scene.getObjectByName(name))
@@ -95,6 +104,18 @@ export class CarLibrary {
         "Body",
         "Helmet",
         "SteeringWheel",
+        "FrontAero",
+        "Hand_L",
+        "Hand_R",
+        "UpperArm_L",
+        "UpperArm_R",
+        "Forearm_L",
+        "Forearm_R",
+        ...["L", "R"].flatMap((s) =>
+          [0, 1, 2, 3].map((i) => `Finger_${s}_${i}`),
+        ),
+        "Thumb_L",
+        "Thumb_R",
         ...wheels.map((w) => `Spin_${w}`),
       ];
       const roots = new Set(
@@ -206,6 +227,14 @@ export class CarLibrary {
       (w) => model.getObjectByName(`Spin_${w}`)!,
     );
     root.userData.model = model;
+    root.userData.frontAero = model.getObjectByName("FrontAero");
+    root.userData.driverRig = ["L", "R"].map((side, i) => ({
+      side: i === 0 ? 1 : -1,
+      upper: model.getObjectByName(`UpperArm_${side}`)!,
+      fore: model.getObjectByName(`Forearm_${side}`)!,
+      wrist: model.getObjectByName(`Wrist_${side}`)!,
+      index: model.getObjectByName(`Finger_${side}_0`)!,
+    }));
     root.userData.bounce = 0;
     return root;
   }
@@ -229,6 +258,115 @@ export function animateCar(
     spin.rotation.x = (d.wheelTravel / 0.367) % (Math.PI * 2);
   const steering = car.userData.steering as T.Object3D;
   steering.rotation.z = d.steer * 1.2;
+  const rig = car.userData.driverRig as
+    | {
+        side: number;
+        upper: T.Object3D;
+        fore: T.Object3D;
+        wrist: T.Object3D;
+        index: T.Object3D;
+      }[]
+    | undefined;
+  if (rig) {
+    // Solve two-segment arm in Body coordinates. Hands remain parented to the
+    // wheel, preventing grip drift, while shoulder/elbow joints reach wrists.
+    body.updateWorldMatrix(true, true);
+    for (const arm of rig) {
+      const target = body.worldToLocal(
+        arm.wrist.getWorldPosition(new T.Vector3()),
+      );
+      const shoulder = new T.Vector3(arm.side * 0.145, 0.605, -0.22);
+      const delta = target.clone().sub(shoulder),
+        distance = clamp(delta.length(), 0.04, 0.409),
+        direction = delta.normalize();
+      const upperLength = 0.205,
+        foreLength = 0.215;
+      const along =
+        (upperLength ** 2 - foreLength ** 2 + distance ** 2) / (2 * distance);
+      const height = Math.sqrt(Math.max(0, upperLength ** 2 - along ** 2));
+      const pole = new T.Vector3(arm.side * 0.8, -1, -0.15);
+      pole.addScaledVector(direction, -pole.dot(direction)).normalize();
+      const elbow = shoulder
+        .clone()
+        .addScaledVector(direction, along)
+        .addScaledVector(pole, height);
+      arm.upper.position.copy(shoulder);
+      arm.upper.quaternion.setFromUnitVectors(
+        new T.Vector3(0, 1, 0),
+        elbow.clone().sub(shoulder).normalize(),
+      );
+      arm.fore.position.copy(elbow);
+      arm.fore.quaternion.setFromUnitVectors(
+        new T.Vector3(0, 1, 0),
+        target.clone().sub(elbow).normalize(),
+      );
+      arm.upper.scale.y = shoulder.distanceTo(elbow) / 0.205;
+      arm.fore.scale.y = target.distanceTo(elbow) / 0.215;
+      const gear =
+        d.speed < 15
+          ? 1
+          : d.speed < 27
+            ? 2
+            : d.speed < 39
+              ? 3
+              : d.speed < 50
+                ? 4
+                : d.speed < 61
+                  ? 5
+                  : d.speed < 72
+                    ? 6
+                    : d.speed < 82
+                      ? 7
+                      : 8;
+      if (car.userData.lastGear !== gear) {
+        car.userData.shiftAt = elapsed;
+        car.userData.lastGear = gear;
+      }
+      const shift = Math.max(
+        0,
+        1 - (elapsed - (car.userData.shiftAt ?? -10)) / 0.15,
+      );
+      arm.index.rotation.y = arm.side * shift * 0.13;
+    }
+    const helmet = car.userData.helmet as T.Object3D;
+    helmet.rotation.z = reduced ? 0 : clamp(d.yawRate * 0.025, -0.035, 0.035);
+    helmet.rotation.x = reduced
+      ? 0
+      : clamp(-d.acceleration * 0.0004, -0.012, 0.025);
+  }
+  if (car.userData.frontAero)
+    (car.userData.frontAero as T.Object3D).visible =
+      !d.crashed && d.damage < 0.65;
+  // Ghost protection and charred material are per-instance, never shared paint.
+  const visual = d.crashed
+    ? "crashed"
+    : d.protectedUntil > 0 && car.userData.simTime < d.protectedUntil
+      ? "ghost"
+      : "normal";
+  if (car.userData.visual !== visual) {
+    car.traverse((o) => {
+      if (o instanceof T.Mesh) {
+        if (!o.userData.originalMaterial)
+          o.userData.originalMaterial = o.material;
+        if (visual === "normal") o.material = o.userData.originalMaterial;
+        else {
+          const m = (
+            o.userData.originalMaterial as T.MeshStandardMaterial
+          ).clone();
+          m.transparent = visual === "ghost";
+          m.opacity = visual === "ghost" ? 0.42 : 1;
+          if (visual === "crashed") m.color.multiplyScalar(0.18);
+          o.material = m;
+        }
+        if (o.userData.effectMaterial) {
+          (o.userData.effectMaterial as T.Material).dispose();
+          delete o.userData.effectMaterial;
+        }
+        if (visual !== "normal") o.userData.effectMaterial = o.material;
+      }
+    });
+    car.userData.visual = visual;
+  }
   const kerb =
     Math.abs(d.offset) > 8.2 && Math.abs(d.offset) < 9.6 && d.speed > 4;
   const bounce =

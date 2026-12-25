@@ -582,6 +582,7 @@ export class World {
       if (!d) return;
       car.position.set(d.x, 0, d.z);
       car.rotation.y = d.heading;
+      car.userData.simTime = sim.time;
       animateCar(
         car,
         d,
@@ -614,6 +615,14 @@ export class World {
       target.addScaledVector(right, -2.7).addScaledVector(forward, 0.4);
       target.y = 0.4;
       this.camera.fov = 42;
+    } else if (p.crashed) {
+      position = target
+        .clone()
+        .addScaledVector(forward, -10)
+        .addScaledVector(right, 5);
+      position.y = 4.8;
+      target.y = 0.5;
+      this.camera.fov = 58;
     } else if (this.cockpit) {
       position = target.clone().addScaledVector(forward, -0.22);
       position.y = 0.85;

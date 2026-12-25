@@ -52,9 +52,10 @@ app.innerHTML = `
 
   <section id="results" class="overlay" aria-label="比賽結果" hidden><div class="panel result-card"><div class="eyebrow">CHEQUERED FLAG / SOLIS GRAND PRIX</div><h2 id="result-title">衝過終點。</h2><p id="result-summary"></p><div class="result-stats"><div><span>總時間</span><strong id="result-time"></strong></div><div><span>最佳有效圈</span><strong id="result-best"></strong></div></div><ol id="result-list"></ol><button class="start-button" id="race-again">再戰一場 ${arrow}</button><button class="text-button" id="result-menu">返回主選單 ↗</button></div></section>
 
-  <dialog id="help"><div class="help-heading"><span class="eyebrow">DRIVER’S BRIEFING</span><button id="close-help" aria-label="關閉操作指南">×</button></div><h2>先掌握節奏，<br>再挑戰極限。</h2><div class="help-keys"><span><kbd>W / ↑</kbd> 油門</span><span><kbd>S / ↓ / SPACE</kbd> 煞車</span><span><kbd>A D / ← →</kbd> 轉向</span><span><kbd>C</kbd> 切換視角</span><span><kbd>R</kbd> 返回賽道</span><span><kbd>ESC</kbd> 暫停／繼續</span></div><p>直路加速，入彎前收油煞車，出彎再補油。高速急轉會推頭；草地和砂石會降低抓地力。採自動換檔，無需操作離合器。</p><p>超出賽道界線或復位後，該圈不計入最佳成績。每圈須依序通過完整賽道；短途大獎賽共 3 圈，計時練習則可持續挑戰。</p><p class="help-foot">手機請橫向遊玩，左右轉向和油門／煞車可同時按住。</p></dialog>
+  <dialog id="help"><div class="help-heading"><span class="eyebrow">DRIVER’S BRIEFING</span><button id="close-help" aria-label="關閉操作指南">×</button></div><h2>先掌握節奏，<br>再挑戰極限。</h2><div class="help-keys"><span><kbd>W / ↑</kbd> 油門</span><span><kbd>S / ↓ / SPACE</kbd> 煞車</span><span><kbd>A D / ← →</kbd> 轉向</span><span><kbd>C</kbd> 切換視角</span><span><kbd>R</kbd> 返回賽道</span><span><kbd>ESC</kbd> 暫停／繼續</span></div><p>直路加速，入彎前收油煞車，出彎再補油。高速急轉會推頭；草地和砂石會降低抓地力。採自動換檔，無需操作離合器。</p><p>超出賽道界線或復位後，該圈不計入最佳成績。嚴重撞擊會觸發電影式爆炸。大獎賽事故復位加 5 秒罰時；預設有 ABS、循跡及穩定輔助，可在主選單關閉。每圈須依序通過完整賽道；短途大獎賽共 3 圈，計時練習則可持續挑戰。</p><p class="help-foot">手機請橫向遊玩，左右轉向和油門／煞車可同時按住。</p></dialog>
   <div id="rotate" class="rotate-overlay"><span>↻</span><h2>橫置手機，準備發車。</h2><p>更闊的視野，更準確的走線。<br>比賽會暫停，轉回橫向後可繼續。</p></div>
   <div id="storage-note" class="storage-note" role="status" hidden>瀏覽器儲存不可用；仍可遊玩，本次紀錄不會跨頁保存。</div>
+  <section id="crash-panel" class="crash-panel" aria-label="事故處理" hidden><span class="eyebrow">INCIDENT / POWER LOST</span><h2>車輛失去動力</h2><p id="crash-detail">等待事故穩定…</p><button id="crash-recover" class="start-button">復位繼續 ↻</button><button id="crash-restart" class="secondary-button">重新開始</button></section>
   <section id="model-loading" class="model-loading" aria-label="賽車載入" aria-live="polite"><div class="loading-emblem">AF<span>07</span></div><span class="eyebrow">SOLIS MOTORSPORT / AF–07</span><h2 id="loading-title">準備你的賽車。</h2><p id="loading-detail">正在載入車模與材質…</p><div class="loading-track"><i></i></div><button id="retry-model" class="secondary-button" hidden>重新載入車模 ↻</button></section>
 `;
 
@@ -125,6 +126,26 @@ app.addEventListener("click", (event) => {
     });
 });
 const sim = new Simulation();
+try {
+  sim.assists = localStorage.getItem("apex-assists-v1") !== "off";
+} catch {}
+const assistsButton = document.createElement("button");
+assistsButton.id = "assists";
+assistsButton.className = "text-button";
+$("quality").before(assistsButton);
+function assistText() {
+  assistsButton.textContent = `駕駛輔助：${sim.assists ? "開" : "關"}`;
+  assistsButton.setAttribute("aria-pressed", String(sim.assists));
+}
+assistsButton.onclick = () => {
+  sim.assists = !sim.assists;
+  assistText();
+  try {
+    localStorage.setItem("apex-assists-v1", sim.assists ? "on" : "off");
+  } catch {}
+};
+assistText();
+
 let world: World;
 let selectedMode: Mode = "race";
 let quality = "high";
@@ -231,6 +252,7 @@ function getInput() {
   return input;
 }
 function start() {
+  $("crash-panel").hidden = true;
   if (world.assets.status !== "ready") return;
   clearInputs();
   sim.reset(selectedMode);
@@ -246,6 +268,7 @@ function start() {
   $("pause").focus({ preventScroll: true });
 }
 function menu() {
+  $("crash-panel").hidden = true;
   clearInputs();
   sim.reset(selectedMode);
   sim.phase = "menu";
@@ -304,6 +327,14 @@ $("back-menu").onclick = menu;
 $("result-menu").onclick = menu;
 $("race-again").onclick = start;
 $("camera").onclick = toggleCamera;
+$("crash-recover").onclick = () => {
+  sim.recover();
+  clearInputs();
+  world.snapCamera();
+  $("crash-panel").hidden = true;
+};
+$("crash-restart").onclick = start;
+
 recoverButton.onclick = () => {
   if (sim.phase === "racing") {
     clearInputs();
@@ -340,8 +371,16 @@ help.addEventListener("click", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (help.open) return;
-  if (e.key === "Tab" && (sim.phase === "paused" || sim.phase === "finished")) {
-    const panel = sim.phase === "paused" ? $("pause-panel") : $("results");
+  if (
+    e.key === "Tab" &&
+    (sim.phase === "paused" || sim.phase === "finished" || sim.player.crashed)
+  ) {
+    const panel =
+      sim.phase === "paused"
+        ? $("pause-panel")
+        : sim.player.crashed
+          ? $("crash-panel")
+          : $("results");
     const buttons = [...panel.querySelectorAll<HTMLButtonElement>("button")];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.shiftKey && index <= 0) {
@@ -469,6 +508,9 @@ function showResults() {
   $("result-summary").textContent =
     `P${place} / 8 · 索利斯大獎賽 · ${LAPS} 圈完成`;
   $("result-time").textContent = formatTime(sim.player.finishTime);
+  $("result-summary").textContent =
+    ` · 原始時間 ${formatTime(sim.player.finishTime - sim.player.penalty)} · 罰時 ${sim.player.penalty}s`;
+
   $("result-best").textContent = formatTime(sim.player.best);
   $("result-list").innerHTML = standings
     .map(
@@ -479,6 +521,24 @@ function showResults() {
 }
 function updateHUD() {
   const p = sim.player;
+  const crashVisible = p.crashed && sim.phase === "racing";
+  if (crashVisible && $("crash-panel").hidden) {
+    $("crash-panel").hidden = false;
+    clearInputs();
+  }
+  if (!crashVisible) $("crash-panel").hidden = true;
+  const wait = Math.max(0, 1.5 - (sim.time - p.crashAt));
+  $<HTMLButtonElement>("crash-recover").disabled = wait > 0;
+  $("crash-detail").textContent =
+    wait > 0
+      ? "等待事故穩定…"
+      : sim.mode === "race"
+        ? "復位加 5 秒罰時，此圈不計最佳成績。"
+        : "復位後可繼續，此圈不計最佳成績。";
+  $("crash-recover").textContent =
+    wait > 0 ? `稍候 ${wait.toFixed(1)}s` : "復位繼續 ↻";
+  $("hud").inert =
+    crashVisible || sim.phase === "paused" || sim.phase === "finished";
   const kph = Math.round(p.speed * 3.6);
   const gear =
     p.speed < 0.5
@@ -563,6 +623,14 @@ function updateHUD() {
     $("toast").classList.toggle("record-toast", message.includes("最佳"));
     lastToast = message;
   }
+  if (p.crashed) $("surface").textContent = "POWER LOST";
+  else if (sim.time < p.protectedUntil)
+    $("surface").textContent = "GHOST / SAFE RETURN";
+  else if (p.locked) $("surface").textContent = "LOCK-UP / 鎖胎";
+  else if (Math.abs(p.lateralSpeed) > 2)
+    $("surface").textContent = "SLIDING / 側滑";
+  else if (p.damage > 0.2)
+    $("surface").textContent = `前翼損耗 ${Math.round(p.damage * 100)}%`;
   drawMap();
   saveRecord();
 }

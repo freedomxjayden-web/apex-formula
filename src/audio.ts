@@ -25,6 +25,7 @@ export class RaceAudio {
   private skidGain: GainNode | null = null;
   private shiftUntil = 0;
   private lastGear = 0;
+  private lastCrash = 0;
   engineRpm = 2800;
   engineGear = 0;
 
@@ -136,6 +137,11 @@ export class RaceAudio {
   }
 
   update(sim: Simulation) {
+    if (sim.player.crashCount > this.lastCrash) {
+      this.lastCrash = sim.player.crashCount;
+      this.explosion();
+    }
+    if (sim.phase === "countdown") this.lastCrash = 0;
     const phase = sim.phase;
     if (phase !== this.previousPhase) {
       if (phase === "menu" || phase === "paused") this.stop();
@@ -171,6 +177,42 @@ export class RaceAudio {
     this.previousImpacts = sim.player.impacts;
     this.previousBest = sim.player.best;
     this.updateEngine(sim);
+  }
+  private explosion() {
+    const ctx = this.context;
+    if (!ctx || !this.master || !this.enabled || ctx.state !== "running")
+      return;
+    const buffer = ctx.createBuffer(
+        1,
+        Math.floor(ctx.sampleRate * 1.3),
+        ctx.sampleRate,
+      ),
+      data = buffer.getChannelData(0);
+    let seed = 71,
+      low = 0;
+    for (let i = 0; i < data.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      low = low * 0.8 + (seed / 2147483648 - 1) * 0.2;
+      data[i] = low * Math.exp((-i / data.length) * 4);
+    }
+    const source = ctx.createBufferSource(),
+      gain = ctx.createGain(),
+      filter = ctx.createBiquadFilter();
+    source.buffer = buffer;
+    filter.type = "lowpass";
+    filter.frequency.value = 1400;
+    gain.gain.value = 2;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    this.sources.add(source);
+    source.onended = () => {
+      this.sources.delete(source);
+      source.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+    source.start();
   }
 
   private buildEngine() {
@@ -265,7 +307,8 @@ export class RaceAudio {
     const active =
       this.enabled &&
       (sim.phase === "countdown" || sim.phase === "racing") &&
-      !document.hidden;
+      !document.hidden &&
+      !sim.player.crashed;
     const thresholds = [0, 15, 27, 39, 50, 61, 72, 82];
     let gear = 0;
     for (let i = 0; i < thresholds.length; i++)

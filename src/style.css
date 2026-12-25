@@ -8,6 +8,67 @@
   --ink: #24372f;
   --line: rgba(36, 55, 47, 0.18);
 }
+.crash-panel {
+  position: fixed;
+  z-index: 12;
+  right: 4%;
+  top: 34%;
+  width: 300px;
+  background: #152820ee;
+  color: #f2f0e5;
+  padding: 26px;
+  border-top: 3px solid #e94830;
+  backdrop-filter: blur(12px);
+}
+.crash-panel h2 {
+  font-size: 23px;
+  margin: 15px 0;
+}
+.crash-panel p {
+  font-size: 11px;
+  line-height: 1.8;
+  color: #c5cbbd;
+}
+.crash-panel .start-button {
+  width: 100%;
+  font-size: 13px;
+  min-height: 49px;
+  margin-top: 20px;
+}
+.crash-panel .secondary-button {
+  color: #f2f0e5;
+  border-color: #f2f0e544;
+}
+.crash-panel .eyebrow {
+  font-size: 7px;
+  color: #d89179;
+}
+.crash-panel button:disabled {
+  opacity: 0.45;
+}
+@media (max-height: 500px) {
+  .crash-panel {
+    right: 2%;
+    top: 24%;
+    width: 260px;
+    padding: 16px;
+  }
+  .crash-panel h2 {
+    font-size: 18px;
+    margin: 9px 0;
+  }
+  .crash-panel p {
+    font-size: 9px;
+  }
+  .crash-panel .start-button {
+    min-height: 37px;
+    margin-top: 12px;
+  }
+  .crash-panel .secondary-button {
+    min-height: 31px;
+    margin-top: 7px;
+  }
+}
 
 * {
   box-sizing: border-box;

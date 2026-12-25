@@ -7,7 +7,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 test("NIGHTFALL export has low modern proportions, four independently animated wheels and mostly dark bodywork", async () => {
   const file = await readFile(
-    new URL("../public/models/af07-nightfall.glb", import.meta.url),
+    new URL("../public/models/af07-driver.glb", import.meta.url),
   );
   const buffer = file.buffer.slice(
     file.byteOffset,
@@ -64,7 +64,7 @@ test("NIGHTFALL export has low modern proportions, four independently animated w
     "dark carbon body must dominate the red accent panels",
   );
   assert.ok(
-    file.byteLength < 900000,
+    file.byteLength < 1200000,
     "compressed model must stay practical for mobile loading",
   );
 });
