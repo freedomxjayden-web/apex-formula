@@ -168,14 +168,19 @@ export class RaceEffects {
     this.marks.instanceMatrix.needsUpdate = true;
     this.upload();
   }
+  private bike = false;
   private emit(d: Driver, kind: number, side: number = 0) {
     const p = this.particles[this.cursor++ % CAPACITY],
       r = this.random.bind(this);
     const wheelSide = side || (r() < 0.5 ? -1 : 1);
     p.x =
-      d.x + Math.cos(d.heading) * wheelSide * 0.87 - Math.sin(d.heading) * 1.75;
+      d.x +
+      Math.cos(d.heading) * wheelSide * (this.bike ? 0 : 0.87) -
+      Math.sin(d.heading) * (this.bike ? 0.72 : 1.75);
     p.z =
-      d.z - Math.sin(d.heading) * wheelSide * 0.87 - Math.cos(d.heading) * 1.75;
+      d.z -
+      Math.sin(d.heading) * wheelSide * (this.bike ? 0 : 0.87) -
+      Math.cos(d.heading) * (this.bike ? 0.72 : 1.75);
     p.y = kind === 2 ? 0.3 : 0.18;
     p.maxLife = kind === 2 ? 0.3 + r() * 0.4 : 0.7 + r() * 0.8;
     p.life = p.maxLife;
@@ -196,14 +201,21 @@ export class RaceEffects {
     const i = this.markCursor++ % MARKS;
     this.markLife[i] = 18;
     this.markPositions[i] = {
-      x: d.x + Math.cos(d.heading) * side * 0.87 - Math.sin(d.heading) * 1.75,
-      z: d.z - Math.sin(d.heading) * side * 0.87 - Math.cos(d.heading) * 1.75,
+      x:
+        d.x +
+        Math.cos(d.heading) * side * (this.bike ? 0 : 0.87) -
+        Math.sin(d.heading) * (this.bike ? 0.72 : 1.75),
+      z:
+        d.z -
+        Math.sin(d.heading) * side * (this.bike ? 0 : 0.87) -
+        Math.cos(d.heading) * (this.bike ? 0.72 : 1.75),
       h: d.heading,
       length,
     };
     this.stats.marks++;
   }
   update(sim: Simulation, frameDt: number, reduced: boolean) {
+    this.bike = sim.vehicle === "motorcycle";
     if (this.previousPlayer !== sim.player || sim.time < this.previousTime) {
       this.reset();
       this.previousPlayer = sim.player;
@@ -218,6 +230,7 @@ export class RaceEffects {
       for (const d of sim.drivers) {
         if (d.crashCount > this.lastCrashes[d.id]) {
           this.lastCrashes[d.id] = d.crashCount;
+          if (!d.fire) continue;
           const b = this.bursts[d.id];
           b.active = true;
           b.age = 0;
@@ -286,6 +299,13 @@ export class RaceEffects {
       const stamp = this.markTimer > 0.055;
       for (const d of sim.drivers) {
         if (d.finished) continue;
+        if (
+          this.bike &&
+          d.crashed &&
+          d.slideSpeed > 2 &&
+          this.random() < dt * (this.quality === "high" ? 28 : 9)
+        )
+          this.emit(d, 2);
         if (this.lastRecovery[d.id] !== d.recovery) {
           this.lastRecovery[d.id] = d.recovery;
           this.emissions[d.id] = 0;
@@ -304,7 +324,7 @@ export class RaceEffects {
           }
           if (stamp && skidding) {
             this.tyreMark(d, -1, d.speed * 0.065);
-            this.tyreMark(d, 1, d.speed * 0.065);
+            if (!this.bike) this.tyreMark(d, 1, d.speed * 0.065);
           }
         } else this.emissions[d.id] = 0;
         if (d.impacts > this.lastImpacts[d.id] && d.impactForce > 5 && nearby)

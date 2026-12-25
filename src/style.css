@@ -2196,3 +2196,85 @@ body[data-phase="finished"] .result-card {
     animation: none !important;
   }
 }
+
+/* Separate vehicle class from the race session, with compact landscape controls. */
+.vehicle-picker {
+  display: flex;
+  gap: 8px;
+  width: min(420px, 100%);
+  margin: 0 0 12px;
+}
+.vehicle-picker button {
+  flex: 1;
+  background: rgba(15, 29, 27, 0.68);
+  border: 1px solid rgba(240, 235, 214, 0.24);
+  color: #dddccb;
+  text-align: left;
+  padding: 11px 13px;
+  cursor: pointer;
+  font: 600 13px inherit;
+}
+.vehicle-picker button > span {
+  color: #adbbb2;
+  font:
+    10px ui-monospace,
+    monospace;
+  margin-right: 8px;
+}
+.vehicle-picker small {
+  display: block;
+  font:
+    8px ui-monospace,
+    monospace;
+  letter-spacing: 1.4px;
+  margin-top: 5px;
+  color: #a5b4a8;
+}
+.vehicle-picker button.active {
+  border-color: #f35435;
+  background: rgba(85, 36, 28, 0.85);
+  color: #fff6df;
+  box-shadow: inset 3px 0 #f35435;
+}
+.vehicle-picker button.active > span {
+  color: #ff987d;
+}
+@media (max-height: 800px) {
+  .vehicle-picker {
+    margin-bottom: 7px;
+  }
+  .vehicle-picker button {
+    padding: 7px 11px;
+  }
+  .vehicle-picker small {
+    display: none;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .vehicle-picker {
+    width: 320px;
+    gap: 5px;
+    margin: 4px 0;
+  }
+  .vehicle-picker button {
+    padding: 6px 9px;
+    font-size: 11px;
+  }
+  .hero .mode-picker {
+    margin-top: 4px;
+    margin-bottom: 7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vehicle-picker button {
+    transition: none;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .hero-description p {
+    display: none;
+  }
+  .hero > .eyebrow {
+    margin-bottom: 5px;
+  }
+}

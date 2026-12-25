@@ -2,7 +2,7 @@ import "./style.css";
 import { World } from "./scene.ts";
 import { RaceAudio } from "./audio.ts";
 import { Simulation, DT, LAPS, formatTime } from "./simulation.ts";
-import type { Input, Mode } from "./simulation.ts";
+import type { Input, Mode, Vehicle } from "./simulation.ts";
 import { samples, mapBounds, LENGTH, clamp, cornerSpeed } from "./track.ts";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -22,15 +22,16 @@ app.innerHTML = `
   <section id="menu" class="menu" aria-label="主選單">
     <header class="menu-header"><a class="brand" href="./" aria-label="APEX FORMULA 主頁">${logo}</a><div class="header-middle"><span class="status-dot"></span> THE ART OF RACING</div><button class="text-button" id="help-menu">操作指南 <span>↗</span></button></header>
     <main class="hero">
-      <div class="eyebrow"><span class="red-line"></span> OPEN-WHEEL RACING EXPERIENCE</div>
+      <div class="eyebrow"><span class="red-line"></span> TWO WHEELS. ONE RACING LINE.</div>
       <h1>CHASE<br>THE <em>APEX.</em></h1>
       <div class="hero-description"><span class="small-index">01 /</span><div><h2>追逐彎心，快過上一秒。</h2><p>感受每次煞車、每個彎角、每次超越。<br>你的發車位，已經準備好。</p></div></div>
+      <div class="vehicle-picker" role="group" aria-label="車種類別"><button class="active" data-vehicle="motorcycle" aria-pressed="true"><span>NR–01</span> 電單車 <small>MOTO PROTOTYPE</small></button><button data-vehicle="formula" aria-pressed="false"><span>AF–07</span> 方程式 <small>FORMULA</small></button></div>
       <div class="mode-picker" role="group" aria-label="比賽模式"><button class="mode active" data-mode="race" aria-pressed="true"><span>01</span> 大獎賽 <small>GRAND PRIX</small></button><button class="mode" data-mode="practice" aria-pressed="false"><span>02</span> 計時練習 <small>TIME ATTACK</small></button></div>
       <button class="start-button" id="start"><span>準備發車 <small>LIGHTS OUT. LET’S RACE.</small></span>${arrow}</button>
       <div class="hero-hint"><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span><span>駕駛</span><span class="hint-separator">/</span><span class="key wide">SPACE</span><span>煞車</span></div>
     </main>
     <aside class="circuit-caption"><span class="caption-cross">+</span><span>THE CIRCUIT COLLECTION</span><strong>SOLIS<span>GRAND PRIX CIRCUIT</span></strong><div><span class="status-dot"></span> 晴朗 · 乾地</div></aside>
-    <div class="car-label"><span class="label-line"></span><span>AF–07 <small>NIGHTFALL / CARBON SERIES</small></span></div>
+    <div class="car-label"><span class="label-line"></span><span>NR–01 <small>NIGHT RIDER / MOTO PROTOTYPE</small></span></div>
     <footer class="circuit-strip"><div class="strip-title"><span class="section-number">01</span><div><span class="eyebrow">YOUR NEXT CHALLENGE</span><strong>索利斯賽道 <span>SOLIS CIRCUIT</span></strong></div></div><svg class="menu-map" viewBox="0 0 240 180" aria-label="索利斯賽道路線"><path d="${mapPath}"/></svg><div class="circuit-stat"><strong>${(LENGTH / 1000).toFixed(2)}<small> KM</small></strong><span>賽道長度</span></div><div class="circuit-stat"><strong>16</strong><span>連續彎角</span></div><div class="circuit-stat"><strong id="mode-stat">03<small> LAPS</small></strong><span id="mode-stat-label">短途大獎賽</span></div><div class="strip-record"><span>PERSONAL BEST</span><strong id="menu-best">—:——.———</strong></div></footer>
     <div class="menu-bottom"><span>PRECISION. PACE. PURE RACING.</span><button id="quality" class="text-button">畫質：高 <span>↗</span></button><span class="edition">ORIGINAL CIRCUIT SERIES / 001</span></div>
   </section>
@@ -41,7 +42,7 @@ app.innerHTML = `
     <div class="race-position"><span id="position-label">POSITION</span><div><strong id="position">01</strong><span id="position-total">/ 08</span></div><p>LAP <b id="lap">1</b><span id="lap-total"> / 3</span></p></div>
     <div class="timing"><div><span>CURRENT LAP</span><strong id="current-time">0:00.000</strong></div><div class="timing-secondary"><span>LAST <b id="last-time">—:——.———</b></span><span>BEST <b id="best-time">—:——.———</b></span></div><span id="invalid" hidden>此圈無效</span></div>
     <div class="map-card"><div><span>SOLIS CIRCUIT</span><span class="map-live">● LIVE</span></div><canvas id="minimap" width="480" height="360" aria-label="即時賽道位置"></canvas><span id="corner-hint">準備發車</span></div>
-    <div class="telemetry"><div class="rev-lights" id="rev-lights">${"<i></i>".repeat(12)}</div><div class="speed-row"><div class="gear"><span>GEAR</span><strong id="gear">N</strong></div><div class="speed"><strong id="speed">000</strong><span>KM/H</span></div><div class="pedals"><div><span>T</span><i><b id="throttle-bar"></b></i></div><div><span>B</span><i><b id="brake-bar"></b></i></div></div></div><div class="telemetry-foot"><span>AF–07 <b>NIGHTFALL</b></span><span id="surface">TRACK / DRY</span></div></div>
+    <div class="telemetry"><div class="rev-lights" id="rev-lights">${"<i></i>".repeat(12)}</div><div class="speed-row"><div class="gear"><span>GEAR</span><strong id="gear">N</strong></div><div class="speed"><strong id="speed">000</strong><span>KM/H</span></div><div class="pedals"><div><span>T</span><i><b id="throttle-bar"></b></i></div><div><span>B</span><i><b id="brake-bar"></b></i></div></div></div><div class="telemetry-foot"><span id="vehicle-telemetry">NR–01 <b>NIGHT RIDER</b></span><span id="surface">TRACK / DRY</span></div></div>
     <div class="race-bottom-hint"><span><kbd>R</kbd> 返回賽道</span><span><kbd>ESC</kbd> 暫停</span></div>
     <div id="countdown" class="countdown" role="status" aria-live="polite"><span>準備發車</span><div>${"<i></i>".repeat(5)}</div><strong id="countdown-number">5</strong></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -52,11 +53,11 @@ app.innerHTML = `
 
   <section id="results" class="overlay" aria-label="比賽結果" hidden><div class="panel result-card"><div class="eyebrow">CHEQUERED FLAG / SOLIS GRAND PRIX</div><h2 id="result-title">衝過終點。</h2><p id="result-summary"></p><div class="result-stats"><div><span>總時間</span><strong id="result-time"></strong></div><div><span>最佳有效圈</span><strong id="result-best"></strong></div></div><ol id="result-list"></ol><button class="start-button" id="race-again">再戰一場 ${arrow}</button><button class="text-button" id="result-menu">返回主選單 ↗</button></div></section>
 
-  <dialog id="help"><div class="help-heading"><span class="eyebrow">DRIVER’S BRIEFING</span><button id="close-help" aria-label="關閉操作指南">×</button></div><h2>先掌握節奏，<br>再挑戰極限。</h2><div class="help-keys"><span><kbd>W / ↑</kbd> 油門</span><span><kbd>S / ↓ / SPACE</kbd> 煞車</span><span><kbd>A D / ← →</kbd> 轉向</span><span><kbd>C</kbd> 切換視角</span><span><kbd>R</kbd> 返回賽道</span><span><kbd>ESC</kbd> 暫停／繼續</span></div><p>直路加速，入彎前收油煞車，出彎再補油。高速急轉會推頭；草地和砂石會降低抓地力。採自動換檔，無需操作離合器。</p><p>超出賽道界線或復位後，該圈不計入最佳成績。嚴重撞擊會觸發電影式爆炸。大獎賽事故復位加 5 秒罰時；預設有 ABS、循跡及穩定輔助，可在主選單關閉。每圈須依序通過完整賽道；短途大獎賽共 3 圈，計時練習則可持續挑戰。</p><p class="help-foot">手機請橫向遊玩，左右轉向和油門／煞車可同時按住。</p></dialog>
+  <dialog id="help"><div class="help-heading"><span class="eyebrow">DRIVER’S BRIEFING</span><button id="close-help" aria-label="關閉操作指南">×</button></div><h2>先掌握節奏，<br>再挑戰極限。</h2><div class="help-keys"><span><kbd>W / ↑</kbd> 油門</span><span><kbd>S / ↓ / SPACE</kbd> 煞車</span><span><kbd>A D / ← →</kbd> 轉向</span><span><kbd>C</kbd> 切換視角</span><span><kbd>R</kbd> 返回賽道</span><span><kbd>ESC</kbd> 暫停／繼續</span></div><p>電單車模式：方向鍵控制壓車，低速自動協調轉把；入彎前煞車，出彎逐步補油。彎中重煞、砂石壓車或失控會跌車；關閉輔助後，後輪甩滑再突然收油亦可能觸發 high-side。採前後聯動煞車、自動換檔。方程式沿用原有操控。</p><p>超出賽道界線或復位後，該圈不計入最佳成績。電單車只有高速嚴重撞擊才觸發電影式起火／爆炸；一般跌車為滑行。大獎賽事故復位加 5 秒罰時；預設有 ABS、循跡及穩定輔助，可在主選單關閉。每圈須依序通過完整賽道；短途大獎賽共 3 圈，計時練習則可持續挑戰。</p><p class="help-foot">手機請橫向遊玩，左右轉向和油門／煞車可同時按住。</p></dialog>
   <div id="rotate" class="rotate-overlay"><span>↻</span><h2>橫置手機，準備發車。</h2><p>更闊的視野，更準確的走線。<br>比賽會暫停，轉回橫向後可繼續。</p></div>
   <div id="storage-note" class="storage-note" role="status" hidden>瀏覽器儲存不可用；仍可遊玩，本次紀錄不會跨頁保存。</div>
-  <section id="crash-panel" class="crash-panel" aria-label="事故處理" hidden><span class="eyebrow">INCIDENT / POWER LOST</span><h2>車輛失去動力</h2><p id="crash-detail">等待事故穩定…</p><button id="crash-recover" class="start-button">復位繼續 ↻</button><button id="crash-restart" class="secondary-button">重新開始</button></section>
-  <section id="model-loading" class="model-loading" aria-label="賽車載入" aria-live="polite"><div class="loading-emblem">AF<span>07</span></div><span class="eyebrow">SOLIS MOTORSPORT / AF–07</span><h2 id="loading-title">準備你的賽車。</h2><p id="loading-detail">正在載入車模與材質…</p><div class="loading-track"><i></i></div><button id="retry-model" class="secondary-button" hidden>重新載入車模 ↻</button></section>
+  <section id="crash-panel" class="crash-panel" aria-label="事故處理" hidden><span class="eyebrow">INCIDENT / RIDER DOWN</span><h2 id="crash-title">車手跌車</h2><p id="crash-detail">等待事故穩定…</p><button id="crash-recover" class="start-button">復位繼續 ↻</button><button id="crash-restart" class="secondary-button">重新開始</button></section>
+  <section id="model-loading" class="model-loading" aria-label="賽車載入" aria-live="polite"><div class="loading-emblem">NR<span>01</span></div><span class="eyebrow">SOLIS MOTORSPORT / NR–01</span><h2 id="loading-title">準備你的賽車。</h2><p id="loading-detail">正在載入車模與材質…</p><div class="loading-track"><i></i></div><button id="retry-model" class="secondary-button" hidden>重新載入車模 ↻</button></section>
 `;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -126,6 +127,8 @@ app.addEventListener("click", (event) => {
     });
 });
 const sim = new Simulation();
+sim.reset("race", "motorcycle");
+sim.phase = "menu";
 try {
   sim.assists = localStorage.getItem("apex-assists-v1") !== "off";
 } catch {}
@@ -148,6 +151,7 @@ assistText();
 
 let world: World;
 let selectedMode: Mode = "race";
+let selectedVehicle: Vehicle = "motorcycle";
 let quality = "high";
 let record: number | null = null;
 let recordMode: Mode = "race";
@@ -162,11 +166,14 @@ let accumulator = 0,
 let lastToast = "";
 let orientationBlocked = false;
 
+function recordKey(mode: Mode, vehicle: Vehicle = selectedVehicle) {
+  return vehicle === "formula"
+    ? `apex-best-v1-${mode}`
+    : `apex-best-motorcycle-v1-${mode}`;
+}
 function readRecord(mode: Mode) {
   try {
-    const value = JSON.parse(
-      localStorage.getItem(`apex-best-v1-${mode}`) ?? "null",
-    );
+    const value = JSON.parse(localStorage.getItem(recordKey(mode)) ?? "null");
     return typeof value === "number" && Number.isFinite(value) && value > 10
       ? value
       : null;
@@ -180,7 +187,10 @@ function saveRecord() {
   sim.recordChanged = false;
   record = sim.bestRecord;
   try {
-    localStorage.setItem(`apex-best-v1-${recordMode}`, JSON.stringify(record));
+    localStorage.setItem(
+      recordKey(recordMode, sim.vehicle),
+      JSON.stringify(record),
+    );
   } catch {
     storageOK = false;
     $("storage-note").hidden = false;
@@ -255,7 +265,8 @@ function start() {
   $("crash-panel").hidden = true;
   if (world.assets.status !== "ready") return;
   clearInputs();
-  sim.reset(selectedMode);
+  sim.reset(selectedMode, selectedVehicle);
+  world.effects.reset();
   recordMode = selectedMode;
   sim.bestRecord = readRecord(selectedMode);
   world.snapCamera();
@@ -270,7 +281,7 @@ function start() {
 function menu() {
   $("crash-panel").hidden = true;
   clearInputs();
-  sim.reset(selectedMode);
+  sim.reset(selectedMode, selectedVehicle);
   sim.phase = "menu";
   world.cockpit = false;
   world.snapCamera();
@@ -319,6 +330,35 @@ document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((button) =>
     refreshRecord();
   }),
 );
+document
+  .querySelectorAll<HTMLButtonElement>("[data-vehicle]")
+  .forEach((button) => {
+    button.onclick = () => {
+      if (sim.phase !== "menu") return;
+      selectedVehicle = button.dataset.vehicle as Vehicle;
+      world.setVehicle(selectedVehicle);
+      sim.reset(selectedMode, selectedVehicle);
+      sim.phase = "menu";
+      document
+        .querySelectorAll<HTMLButtonElement>("[data-vehicle]")
+        .forEach((el) => {
+          const active = el === button;
+          el.classList.toggle("active", active);
+          el.setAttribute("aria-pressed", String(active));
+        });
+      const bike = selectedVehicle === "motorcycle";
+      document.querySelector(".hero > .eyebrow")!.innerHTML =
+        `<span class="red-line"></span> ${bike ? "TWO WHEELS. ONE RACING LINE." : "OPEN-WHEEL RACING EXPERIENCE"}`;
+      document.querySelector(".car-label > span:last-child")!.innerHTML = bike
+        ? "NR–01 <small>NIGHT RIDER / MOTO PROTOTYPE</small>"
+        : "AF–07 <small>NIGHTFALL / CARBON SERIES</small>";
+      $("vehicle-telemetry").innerHTML = bike
+        ? "NR–01 <b>NIGHT RIDER</b>"
+        : "AF–07 <b>NIGHTFALL</b>";
+      refreshRecord();
+      void loadModel();
+    };
+  });
 $("start").onclick = start;
 $("pause").onclick = pause;
 $("resume").onclick = resume;
@@ -487,7 +527,7 @@ function updatePhase() {
   $("hud").inert = phase === "paused" || phase === "finished";
   $("countdown").hidden = phase !== "countdown";
   $("session-label").textContent =
-    selectedMode === "race" ? "SOLIS / GRAND PRIX" : "SOLIS / TIME ATTACK";
+    `SOLIS / ${selectedVehicle === "motorcycle" ? "MOTO" : "FORMULA"} / ${selectedMode === "race" ? "GRAND PRIX" : "TIME ATTACK"}`;
   $("position-label").textContent =
     selectedMode === "race" ? "POSITION" : "PRACTICE";
   $("position-total").textContent = selectedMode === "race" ? "/ 08" : " / ∞";
@@ -508,7 +548,7 @@ function showResults() {
   $("result-summary").textContent =
     `P${place} / 8 · 索利斯大獎賽 · ${LAPS} 圈完成`;
   $("result-time").textContent = formatTime(sim.player.finishTime);
-  $("result-summary").textContent =
+  $("result-summary").textContent +=
     ` · 原始時間 ${formatTime(sim.player.finishTime - sim.player.penalty)} · 罰時 ${sim.player.penalty}s`;
 
   $("result-best").textContent = formatTime(sim.player.best);
@@ -539,25 +579,37 @@ function updateHUD() {
     wait > 0 ? `稍候 ${wait.toFixed(1)}s` : "復位繼續 ↻";
   $("hud").inert =
     crashVisible || sim.phase === "paused" || sim.phase === "finished";
+  $("crash-title").textContent =
+    sim.vehicle === "motorcycle"
+      ? p.incident === "low-side"
+        ? "LOW-SIDE · 失去抓地"
+        : p.incident === "high-side"
+          ? "HIGH-SIDE · 甩尾跌車"
+          : "撞擊跌車"
+      : "車輛失去動力";
   const kph = Math.round(p.speed * 3.6);
   const gear =
-    p.speed < 0.5
-      ? 0
-      : p.speed < 15
-        ? 1
-        : p.speed < 27
-          ? 2
-          : p.speed < 39
-            ? 3
-            : p.speed < 50
-              ? 4
-              : p.speed < 61
-                ? 5
-                : p.speed < 72
-                  ? 6
-                  : p.speed < 82
-                    ? 7
-                    : 8;
+    sim.vehicle === "motorcycle"
+      ? p.speed < 0.5
+        ? 0
+        : Math.min(6, Math.floor(p.speed / 15) + 1)
+      : p.speed < 0.5
+        ? 0
+        : p.speed < 15
+          ? 1
+          : p.speed < 27
+            ? 2
+            : p.speed < 39
+              ? 3
+              : p.speed < 50
+                ? 4
+                : p.speed < 61
+                  ? 5
+                  : p.speed < 72
+                    ? 6
+                    : p.speed < 82
+                      ? 7
+                      : 8;
   $("speed").textContent = String(kph).padStart(3, "0");
   $("gear").textContent = gear ? String(gear) : "N";
   $("lap").textContent = String(
@@ -581,7 +633,11 @@ function updateHUD() {
     gear === 0
       ? 0
       : clamp(
-          (p.speed - ([0, 0, 15, 27, 39, 50, 61, 72, 82][gear] ?? 0)) / 12,
+          (p.speed -
+            (sim.vehicle === "motorcycle"
+              ? (gear - 1) * 15
+              : ([0, 0, 15, 27, 39, 50, 61, 72, 82][gear] ?? 0))) /
+            (sim.vehicle === "motorcycle" ? 15 : 12),
           0,
           1,
         );
@@ -599,7 +655,10 @@ function updateHUD() {
         `<li class="${d.id === 0 ? "you" : ""}"><span>${i + 1}</span><i style="background:#${d.color.toString(16).padStart(6, "0")}"></i><strong>${d.name}</strong><span>${d.finished ? "FIN" : d.id === 0 ? "YOU" : `${Math.max(0, (standings[0].progress - d.progress) / Math.max(15, d.speed)).toFixed(1)}s`}</span></li>`,
     )
     .join("");
-  const target = cornerSpeed(p.distance + 50) * 3.6;
+  const target =
+    cornerSpeed(p.distance + 50) *
+    3.6 *
+    (sim.vehicle === "motorcycle" ? 0.75 : 1);
   $("corner-hint").textContent =
     sim.phase === "countdown"
       ? "等待起跑燈熄滅"
@@ -623,14 +682,17 @@ function updateHUD() {
     $("toast").classList.toggle("record-toast", message.includes("最佳"));
     lastToast = message;
   }
-  if (p.crashed) $("surface").textContent = "POWER LOST";
+  if (p.crashed)
+    $("surface").textContent =
+      sim.vehicle === "motorcycle" ? "RIDER DOWN / 安全復位" : "POWER LOST";
   else if (sim.time < p.protectedUntil)
     $("surface").textContent = "GHOST / SAFE RETURN";
   else if (p.locked) $("surface").textContent = "LOCK-UP / 鎖胎";
   else if (Math.abs(p.lateralSpeed) > 2)
     $("surface").textContent = "SLIDING / 側滑";
   else if (p.damage > 0.2)
-    $("surface").textContent = `前翼損耗 ${Math.round(p.damage * 100)}%`;
+    $("surface").textContent =
+      `${sim.vehicle === "motorcycle" ? "車身" : "前翼"}損耗 ${Math.round(p.damage * 100)}%`;
   drawMap();
   saveRecord();
 }
@@ -690,24 +752,34 @@ async function loadModel() {
   $("model-loading").hidden = false;
   $("retry-model").hidden = true;
   $("model-loading").classList.remove("load-error");
-  $("loading-title").textContent = "準備你的賽車。";
+  $("loading-title").textContent =
+    selectedVehicle === "motorcycle"
+      ? "準備你的電單車。"
+      : "準備你的方程式賽車。";
+  document.querySelector(".loading-emblem")!.innerHTML =
+    selectedVehicle === "motorcycle"
+      ? "NR<span>01</span>"
+      : "AF<span>07</span>";
+  document.querySelector("#model-loading .eyebrow")!.textContent =
+    `SOLIS MOTORSPORT / ${selectedVehicle === "motorcycle" ? "NR–01" : "AF–07"}`;
   $("loading-detail").textContent = "正在載入車模與材質…";
   try {
-    await world.assets.load((progress) => {
-      const percent = Math.round(progress * 100);
-      $("loading-detail").textContent =
-        percent < 99 ? `賽車載入中… ${percent}%` : "正在準備賽車…";
-      const track = document.querySelector<HTMLElement>(".loading-track")!,
-        bar = track.querySelector<HTMLElement>("i")!;
-      track.setAttribute("role", "progressbar");
-      track.setAttribute("aria-label", "車模載入進度");
-      track.setAttribute("aria-valuenow", String(percent));
-      track.setAttribute("aria-valuemin", "0");
-      track.setAttribute("aria-valuemax", "100");
-      bar.style.animation = "none";
-      bar.style.transform = "none";
-      bar.style.width = `${percent}%`;
-    });
+    if (world.assets.status !== "ready")
+      await world.assets.load((progress) => {
+        const percent = Math.round(progress * 100);
+        $("loading-detail").textContent =
+          percent < 99 ? `賽車載入中… ${percent}%` : "正在準備賽車…";
+        const track = document.querySelector<HTMLElement>(".loading-track")!,
+          bar = track.querySelector<HTMLElement>("i")!;
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", "車模載入進度");
+        track.setAttribute("aria-valuenow", String(percent));
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        bar.style.animation = "none";
+        bar.style.transform = "none";
+        bar.style.width = `${percent}%`;
+      });
     world.syncCars(sim, 0, 0);
     $("model-loading").hidden = true;
     $("menu").inert = false;

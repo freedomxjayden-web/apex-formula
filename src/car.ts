@@ -2,6 +2,8 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { bikePartitions, bikeRequired, configureBike } from "./bike.ts";
+import type { Vehicle } from "./simulation.ts";
 import type { Driver } from "./simulation.ts";
 import { clamp } from "./track.ts";
 
@@ -27,13 +29,17 @@ function carbonTexture() {
 }
 
 export class CarLibrary {
+  vehicle: Vehicle;
+  constructor(vehicle: Vehicle = "formula") {
+    this.vehicle = vehicle;
+  }
   private template: T.Group | null = null;
   status: "loading" | "ready" | "error" = "loading";
   async load(onProgress: (fraction: number) => void = () => {}) {
     this.status = "loading";
     try {
       const response = await fetch(
-        `${import.meta.env.BASE_URL}models/af07-driver.glb`,
+        `${import.meta.env.BASE_URL}models/${this.vehicle === "motorcycle" ? "nr01" : "af07-driver"}.glb`,
         { signal: AbortSignal.timeout(90000) },
       );
       if (!response.ok) throw new Error("車模載入失敗");
@@ -65,21 +71,23 @@ export class CarLibrary {
       const gltf = await new GLTFLoader()
         .setMeshoptDecoder(MeshoptDecoder)
         .parseAsync(buffer, "");
-      for (const name of [
-        "Body",
-        "Helmet",
-        "SteeringWheel",
-        "Hand_L",
-        "Hand_R",
-        "Wrist_L",
-        "Wrist_R",
-        "UpperArm_L",
-        "UpperArm_R",
-        "Forearm_L",
-        "Forearm_R",
-        "FrontAero",
-        ...wheels.flatMap((w) => [`Steer_${w}`, `Spin_${w}`]),
-      ]) {
+      for (const name of this.vehicle === "motorcycle"
+        ? bikeRequired
+        : [
+            "Body",
+            "Helmet",
+            "SteeringWheel",
+            "Hand_L",
+            "Hand_R",
+            "Wrist_L",
+            "Wrist_R",
+            "UpperArm_L",
+            "UpperArm_R",
+            "Forearm_L",
+            "Forearm_R",
+            "FrontAero",
+            ...wheels.flatMap((w) => [`Steer_${w}`, `Spin_${w}`]),
+          ]) {
         if (!gltf.scene.getObjectByName(name))
           throw new Error(`車模缺少動畫節點 ${name}`);
       }
@@ -100,24 +108,27 @@ export class CarLibrary {
       });
       // Merge static pieces PER animation node and material, never across pivots.
       // This keeps a detailed suspension/wing model within a practical draw budget.
-      const partitions = [
-        "Body",
-        "Helmet",
-        "SteeringWheel",
-        "FrontAero",
-        "Hand_L",
-        "Hand_R",
-        "UpperArm_L",
-        "UpperArm_R",
-        "Forearm_L",
-        "Forearm_R",
-        ...["L", "R"].flatMap((s) =>
-          [0, 1, 2, 3].map((i) => `Finger_${s}_${i}`),
-        ),
-        "Thumb_L",
-        "Thumb_R",
-        ...wheels.map((w) => `Spin_${w}`),
-      ];
+      const partitions =
+        this.vehicle === "motorcycle"
+          ? bikePartitions
+          : [
+              "Body",
+              "Helmet",
+              "SteeringWheel",
+              "FrontAero",
+              "Hand_L",
+              "Hand_R",
+              "UpperArm_L",
+              "UpperArm_R",
+              "Forearm_L",
+              "Forearm_R",
+              ...["L", "R"].flatMap((s) =>
+                [0, 1, 2, 3].map((i) => `Finger_${s}_${i}`),
+              ),
+              "Thumb_L",
+              "Thumb_R",
+              ...wheels.map((w) => `Spin_${w}`),
+            ];
       const roots = new Set(
         partitions.map((name) => this.template!.getObjectByName(name)!),
       );
@@ -217,6 +228,10 @@ export class CarLibrary {
       )
         o.material = paintCache.get(color)!;
     });
+    if (this.vehicle === "motorcycle") {
+      configureBike(root, model);
+      return root;
+    }
     root.userData.body = model.getObjectByName("Body");
     root.userData.helmet = model.getObjectByName("Helmet");
     root.userData.steering = model.getObjectByName("SteeringWheel");

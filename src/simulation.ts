@@ -10,6 +10,8 @@ import {
   cornerSpeed,
 } from "./track.ts";
 
+export type Vehicle = "formula" | "motorcycle";
+export type Incident = "none" | "low-side" | "high-side" | "impact";
 export type Mode = "race" | "practice";
 export type Phase = "menu" | "countdown" | "racing" | "paused" | "finished";
 export interface Input {
@@ -59,6 +61,15 @@ export interface Driver {
   protectedUntil: number;
   damage: number;
   contactCooldown: number;
+  lean: number;
+  instability: number;
+  previousSlip: number;
+  incident: Incident;
+  crashSpeed: number;
+  slideSpeed: number;
+  crashHeading: number;
+  crashSide: number;
+  fire: boolean;
 }
 export const LAPS = 3;
 export const DT = 1 / 120;
@@ -80,6 +91,7 @@ const colors = [
 export class Simulation {
   phase: Phase = "menu";
   mode: Mode = "race";
+  vehicle: Vehicle = "formula";
   drivers: Driver[] = [];
   time = 0;
   countdown = 5;
@@ -96,7 +108,9 @@ export class Simulation {
   get player() {
     return this.drivers[0];
   }
-  reset(mode: Mode) {
+  reset(mode: Mode, vehicle: Vehicle = this.vehicle) {
+    this.vehicle = vehicle;
+    this.bestRecord = null;
     this.mode = mode;
     this.phase = "countdown";
     this.time = 0;
@@ -148,6 +162,15 @@ export class Simulation {
         protectedUntil: 0,
         damage: 0,
         contactCooldown: 0,
+        lean: 0,
+        instability: 0,
+        previousSlip: 0,
+        incident: "none",
+        crashSpeed: 0,
+        slideSpeed: 0,
+        crashHeading: p.heading,
+        crashSide: 1,
+        fire: false,
       };
     });
   }
@@ -203,13 +226,26 @@ export class Simulation {
     driver.locked = false;
     driver.wheelSlip = 0;
     driver.crashed = false;
+    driver.lean = 0;
+    driver.instability = 0;
+    driver.previousSlip = 0;
+    driver.incident = "none";
+    driver.slideSpeed = 0;
+    driver.fire = false;
     driver.damage = 0;
     driver.protectedUntil = this.time + 3;
     if (wasCrashed && this.mode === "race") driver.penalty += 5;
     if (driver.id === 0) this.announce("已返回賽道 · 此圈不計成績");
   }
-  crash(d: Driver, force: number) {
+  crash(d: Driver, force: number, incident: Incident = "impact") {
     if (d.crashed || d.finished || this.time < d.protectedUntil) return;
+    d.incident = incident;
+    d.crashSpeed = d.speed;
+    d.slideSpeed = this.vehicle === "motorcycle" ? d.speed * 0.65 : 0;
+    d.crashHeading = d.heading;
+    d.crashSide = Math.sign(d.lean || -d.steer) || 1;
+    d.fire =
+      this.vehicle === "formula" || (incident === "impact" && force > 30);
     d.crashed = true;
     d.crashAt = this.time;
     d.crashCount++;
@@ -222,10 +258,21 @@ export class Simulation {
     d.damage = 1;
     d.impactForce = Math.max(d.impactForce, force);
     d.impacts++;
-    if (d.id === 0) this.announce("嚴重撞擊 · 車輛失去動力", 3);
+    if (d.id === 0)
+      this.announce(
+        this.vehicle === "formula"
+          ? "嚴重撞擊 · 車輛失去動力"
+          : incident === "low-side"
+            ? "LOW-SIDE · 輪胎失去抓地"
+            : incident === "high-side"
+              ? "HIGH-SIDE · 後輪突然恢復抓地"
+              : "撞擊跌車 · 請安全復位",
+        3,
+      );
   }
   aiInput(d: Driver): Input {
-    const look = 8 + d.speed * 0.42;
+    const look =
+      this.vehicle === "motorcycle" ? 10 + d.speed * 0.5 : 8 + d.speed * 0.42;
     let lane = d.lane * 0.6;
     for (const other of this.drivers) {
       if (other === d || other.finished) continue;
@@ -239,9 +286,51 @@ export class Simulation {
         break;
       }
     }
+    if (this.vehicle === "motorcycle") {
+      lane = d.lane * 0.8;
+      for (const other of this.drivers) {
+        let gap = wrap(other.distance - d.distance, LENGTH);
+        if (gap > LENGTH - 8) gap -= LENGTH;
+        if (
+          other === d ||
+          other.finished ||
+          gap < -6 ||
+          gap > (other.crashed ? 65 : 32)
+        )
+          continue;
+        if (
+          Math.abs(other.offset - lane) < (other.crashed ? 2.3 : 1.7) &&
+          (other.crashed ||
+            other.speed < 3 ||
+            other.speed < Math.min(12, d.speed - 5))
+        ) {
+          // Pass on the nearest clear side; never send both starting rows
+          // across one another. Keep the lane until the rear wheel clears.
+          const outer = (Math.sign(d.lane) || 1) * 4.8;
+          for (const candidate of [outer, 0, -outer]) {
+            if (Math.abs(candidate - other.offset) < 1.8) continue;
+            const clear = !this.drivers.some(
+              (o) =>
+                o !== d &&
+                o !== other &&
+                !o.finished &&
+                Math.abs(o.offset - candidate) < 1.5 &&
+                Math.min(
+                  wrap(o.distance - d.distance, LENGTH),
+                  wrap(d.distance - o.distance, LENGTH),
+                ) < 14,
+            );
+            if (clear) {
+              lane = candidate;
+              break;
+            }
+          }
+        }
+      }
+    }
     const p = at(d.distance + look, lane);
     const error = angleDiff(Math.atan2(p.x - d.x, p.z - d.z), d.heading);
-    const steer = clamp(
+    let steer = clamp(
       -Math.atan2(2 * 3.5 * Math.sin(error), look) / 0.43,
       -1,
       1,
@@ -255,6 +344,24 @@ export class Simulation {
         ),
       );
     }
+    if (this.vehicle === "motorcycle") {
+      // Invert the lean-driven bicycle model at the preview speed, including
+      // its steering blend, so AI does not use four-wheel steering gains.
+      const curvature = (2 * Math.sin(error)) / look;
+      const blend = clamp((d.speed - 3) / 12, 0, 1);
+      const yawPerInput =
+        (((1 - blend) * Math.max(d.speed, 0.1)) / 1.46) * 0.38 +
+        (blend * 9.81 * Math.tan(0.9)) / Math.max(d.speed, 3);
+      steer = clamp((-curvature * d.speed) / Math.max(0.1, yawPerInput), -1, 1);
+      target *= 0.7;
+      for (let ahead = 12; ahead <= 140; ahead += 12)
+        target = Math.min(
+          target,
+          Math.sqrt(
+            (cornerSpeed(d.distance + ahead) * 0.58) ** 2 + 2 * 10 * ahead,
+          ),
+        );
+    }
     if (Math.abs(d.offset) > HALF_WIDTH - 1) target = Math.min(target, 23);
     for (const other of this.drivers)
       if (
@@ -263,6 +370,13 @@ export class Simulation {
         wrap(other.distance - d.distance, LENGTH) < 55
       )
         target = Math.min(target, 22);
+    if (this.vehicle === "motorcycle")
+      for (const other of this.drivers) {
+        if (other === d || other.finished || other.crashed) continue;
+        const gap = wrap(other.distance - d.distance, LENGTH);
+        if (gap > 0 && gap < 32 && Math.abs(other.offset - lane) < 1.7)
+          target = Math.min(target, Math.max(0, other.speed + (gap - 6) * 0.5));
+      }
     return {
       steer,
       throttle: d.speed < target ? 1 : 0,
@@ -284,6 +398,20 @@ export class Simulation {
     for (const d of this.drivers) {
       if (d.finished) continue;
       if (d.crashed) {
+        if (this.vehicle === "motorcycle" && d.slideSpeed > 0) {
+          const point = nearest(d.x, d.z, d.distance);
+          const travel = Math.min(
+            d.slideSpeed * dt,
+            Math.max(0, WALL - 0.8 - Math.abs(point.offset)),
+          );
+          d.x += Math.sin(d.crashHeading) * travel;
+          d.z += Math.cos(d.crashHeading) * travel;
+          d.slideSpeed = Math.max(
+            0,
+            d.slideSpeed - dt * (Math.abs(point.offset) > HALF_WIDTH ? 12 : 8),
+          );
+          d.impactForce = Math.max(0, d.impactForce - dt * 45);
+        }
         if (d.id > 0 && this.time - d.crashAt > 4) this.recover(d);
         continue;
       }
@@ -308,6 +436,10 @@ export class Simulation {
   }
   integrate(d: Driver, input: Input, dt: number) {
     if (d.crashed) return;
+    if (this.vehicle === "motorcycle") {
+      this.integrateBike(d, input, dt);
+      return;
+    }
     const previousSpeed = d.speed;
     d.throttle = clamp(input.throttle, 0, 1);
     d.brake = clamp(input.brake, 0, 1);
@@ -428,6 +560,135 @@ export class Simulation {
         this.announce("超出賽道界線 · 此圈不計成績", 2);
     }
   }
+  integrateBike(d: Driver, input: Input, dt: number) {
+    const previousSpeed = d.speed;
+    const assisted = this.assists || d.id > 0;
+    d.throttle = clamp(input.throttle, 0, 1);
+    d.brake = clamp(input.brake, 0, 1);
+    d.impactForce = Math.max(0, d.impactForce - dt * 45);
+    d.contactCooldown = Math.max(0, d.contactCooldown - dt);
+    d.steer += (clamp(input.steer, -1, 1) - d.steer) * Math.min(1, dt * 5.5);
+    const off = Math.abs(d.offset);
+    const grip =
+      (off < HALF_WIDTH + 0.4 ? 1 : off < HALF_WIDTH + 3.5 ? 0.48 : 0.3) *
+      (1 - d.damage * 0.2);
+    const blend = clamp((d.speed - 3) / 12, 0, 1);
+    const maxLean = assisted ? 0.9 : 1.04;
+    const targetLean = -d.steer * maxLean * blend;
+    d.lean +=
+      (targetLean - d.lean) * (1 - Math.exp(-dt * (assisted ? 5.5 : 4)));
+    // Combined friction circle: cornering, braking and drive share the tyres.
+    const lateralG = Math.abs(Math.tan(d.lean));
+    const brakeG = d.brake * (assisted ? 0.8 : 1.1);
+    const demand = Math.hypot(lateralG, brakeG);
+    const capacity = 1.42 * grip;
+    const excess = Math.max(0, demand - capacity);
+    const oldSlip = d.previousSlip;
+    d.wheelSlip = clamp(
+      (d.throttle *
+        (1 - d.brake) *
+        Math.max(0, lateralG - 0.55) *
+        (assisted ? 0.38 : 1.35)) /
+        grip +
+        (((d.throttle * Math.max(0, 20 - d.speed)) / 20) *
+          (assisted ? 0.12 : 0.55)) /
+          grip,
+      0,
+      1,
+    );
+    d.locked = !assisted && d.brake > 0.9 && d.speed > 12;
+    const acceleration =
+      Math.max(3.0, 17.2 - d.speed * 0.135) *
+      d.throttle *
+      (1 - d.brake) *
+      (1 - d.wheelSlip * 0.45);
+    const braking =
+      d.brake * (assisted ? 13.5 : 17) * grip * (d.locked ? 0.65 : 1);
+    const drag =
+      0.35 +
+      d.speed * d.speed * 0.00095 +
+      (off < HALF_WIDTH + 0.4 ? 0 : off < HALF_WIDTH + 3.5 ? 4 : 9);
+    d.speed = clamp(d.speed + (acceleration - braking - drag) * dt, 0, 91);
+    // Local +Z forward, +X driver-left. Lean-positive means physical LEFT.
+    const lowSpeedYaw = (-d.speed / 1.46) * Math.tan(d.steer * 0.38);
+    const leanYaw = (9.81 * Math.tan(d.lean)) / Math.max(d.speed, 3);
+    const yaw = lowSpeedYaw * (1 - blend) + leanYaw * blend;
+    const yawLimit = (9.81 * capacity) / Math.max(d.speed, 3);
+    const targetYaw = clamp(yaw, -yawLimit, yawLimit) * (d.locked ? 0.45 : 1);
+    d.yawRate += (targetYaw - d.yawRate) * (1 - Math.exp(-dt * 9));
+    const before = d.heading;
+    d.heading += d.yawRate * dt;
+    d.lateralSpeed +=
+      -d.speed * Math.sin(d.heading - before) * (assisted ? 0.25 : 0.7);
+    d.lateralSpeed += Math.sign(-d.lean) * excess * dt * 3;
+    d.lateralSpeed *= Math.exp(-dt * grip * (assisted ? 8 : 3));
+    d.skid = clamp(
+      Math.max(
+        excess * 1.5,
+        d.wheelSlip,
+        Math.abs(d.lateralSpeed) / 5,
+        d.locked ? 0.9 : 0,
+      ),
+      0,
+      1,
+    );
+    d.instability = Math.max(
+      0,
+      d.instability + (excess > 0.04 && d.speed > 8 ? excess * 2.4 : -1.8) * dt,
+    );
+    d.previousSlip = d.wheelSlip;
+    d.wheelTravel += d.speed * dt;
+    d.x +=
+      (Math.sin(d.heading) * d.speed + Math.cos(d.heading) * d.lateralSpeed) *
+      dt;
+    d.z +=
+      (Math.cos(d.heading) * d.speed - Math.sin(d.heading) * d.lateralSpeed) *
+      dt;
+    d.acceleration = (d.speed - previousSpeed) / dt;
+    const n = nearest(d.x, d.z, d.distance);
+    d.offset = n.offset;
+    if (Math.abs(n.offset) > WALL - 0.6) {
+      const side = Math.sign(n.offset);
+      d.x = n.x + Math.cos(n.heading) * (WALL - 0.65) * side;
+      d.z = n.z - Math.sin(n.heading) * (WALL - 0.65) * side;
+      const force = Math.abs(
+        Math.sin(d.heading - n.heading) * previousSpeed + d.lateralSpeed,
+      );
+      if (force > 7) {
+        this.crash(d, force);
+        return;
+      }
+      d.heading += angleDiff(n.heading - side * 0.1, d.heading) * 0.4;
+      d.speed *= 0.8;
+      d.lateralSpeed = 0;
+      d.damage = clamp(d.damage + 0.04, 0, 0.7);
+      d.impacts++;
+      d.impactForce = force;
+    }
+    if (this.time >= d.protectedUntil && d.speed > 8) {
+      if (
+        d.instability > 0.32 ||
+        (d.locked && Math.abs(d.lean) > 0.55 && d.instability > 0.12)
+      ) {
+        this.crash(d, d.speed * 0.2, "low-side");
+        return;
+      }
+      if (
+        !assisted &&
+        oldSlip > 0.58 &&
+        oldSlip - d.wheelSlip > 0.35 &&
+        Math.abs(d.lean) > 0.48
+      ) {
+        this.crash(d, d.speed * 0.25, "high-side");
+        return;
+      }
+    }
+    if (off > HALF_WIDTH + 1.5) {
+      d.valid = false;
+      if (d.id === 0 && this.time > this.messageUntil)
+        this.announce("超出賽道界線 · 此圈不計成績", 2);
+    }
+  }
   updateProgress(d: Driver) {
     const n = nearest(d.x, d.z, d.distance);
     let delta = n.distance - d.distance;
@@ -495,7 +756,12 @@ export class Simulation {
         // Ellipse in the leading car's frame: open-wheel cars are long and narrow.
         const side = dx * Math.cos(a.heading) - dz * Math.sin(a.heading);
         const forward = dx * Math.sin(a.heading) + dz * Math.cos(a.heading);
-        if ((side / 2.4) ** 2 + (forward / 5.2) ** 2 >= 1) continue;
+        if (
+          (side / (this.vehicle === "motorcycle" ? 0.85 : 2.4)) ** 2 +
+            (forward / (this.vehicle === "motorcycle" ? 2.15 : 5.2)) ** 2 >=
+          1
+        )
+          continue;
         const length = Math.max(0.01, Math.hypot(dx, dz)),
           nx = length < 0.02 ? Math.cos(a.heading) : dx / length,
           nz = length < 0.02 ? -Math.sin(a.heading) : dz / length;
@@ -521,7 +787,7 @@ export class Simulation {
           b.x += nx * push;
           b.z += nz * push;
         }
-        if (closing > 24) {
+        if (closing > (this.vehicle === "motorcycle" ? 9 : 24)) {
           this.crash(a, closing);
           this.crash(b, closing);
           continue;

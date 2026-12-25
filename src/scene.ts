@@ -1,4 +1,5 @@
 import * as T from "three";
+import { animateBike } from "./bike.ts";
 import { CarLibrary, animateCar } from "./car.ts";
 import { RaceEffects } from "./effects.ts";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
@@ -12,7 +13,7 @@ import {
   WALL,
   nearest,
 } from "./track.ts";
-import type { Simulation } from "./simulation.ts";
+import type { Simulation, Vehicle } from "./simulation.ts";
 
 const dummy = new T.Object3D();
 const materialCache = new Map<string, T.MeshStandardMaterial>();
@@ -187,7 +188,40 @@ export class World {
   scene = new T.Scene();
   camera = new T.PerspectiveCamera(49, 1, 0.15, 2600);
   cars: T.Group[] = [];
-  assets = new CarLibrary();
+  private libraries = {
+    formula: new CarLibrary(),
+    motorcycle: new CarLibrary("motorcycle"),
+  };
+  vehicle: Vehicle = "motorcycle";
+  get assets() {
+    return this.libraries[this.vehicle];
+  }
+  setVehicle(vehicle: Vehicle) {
+    if (this.vehicle === vehicle) return;
+    for (const car of this.cars) {
+      const dash = car.userData.dash;
+      if (dash) {
+        dash.texture.dispose();
+        dash.mesh.geometry.dispose();
+        dash.mesh.material.dispose();
+      }
+      car.traverse((o) => {
+        if (o.userData.effectMaterial) o.userData.effectMaterial.dispose();
+      });
+      car.removeFromParent();
+    }
+    this.cars = [];
+    for (const shadow of [...this.carShadow.children]) {
+      if (shadow instanceof T.Mesh) {
+        shadow.geometry.dispose();
+        (shadow.material as T.Material).dispose();
+      }
+      shadow.removeFromParent();
+    }
+    this.vehicle = vehicle;
+    this.effects.reset();
+    this.snapCamera();
+  }
   effects: RaceEffects;
   sun = new T.DirectionalLight(0xfff2d5, 2.8);
   cockpit = false;
@@ -562,7 +596,10 @@ export class World {
       this.scene.add(car);
       this.cars.push(car);
       const shadow = new T.Mesh(
-        new T.PlaneGeometry(2.8, 6.1),
+        new T.PlaneGeometry(
+          this.vehicle === "motorcycle" ? 1.2 : 2.8,
+          this.vehicle === "motorcycle" ? 2.8 : 6.1,
+        ),
         new T.MeshBasicMaterial({
           color: 0x14231b,
           map: this.contactMap,
@@ -583,7 +620,7 @@ export class World {
       car.position.set(d.x, 0, d.z);
       car.rotation.y = d.heading;
       car.userData.simTime = sim.time;
-      animateCar(
+      (this.vehicle === "motorcycle" ? animateBike : animateCar)(
         car,
         d,
         dt,
@@ -592,6 +629,26 @@ export class World {
         this.reducedMotion,
         sim.phase === "racing",
       );
+      if (this.vehicle === "motorcycle") {
+        const detailed =
+          i === 0 ||
+          (this.quality === "high" &&
+            Math.hypot(d.x - sim.player.x, d.z - sim.player.z) < 14);
+        for (const side of ["L", "R"])
+          for (const name of [
+            "Thumb",
+            "Lever",
+            "Finger_0",
+            "Finger_1",
+            "Finger_2",
+            "Finger_3",
+          ]) {
+            const key = name.startsWith("Finger_")
+              ? `Finger_${side}_${name.slice(-1)}`
+              : `${name}_${side}`;
+            car.userData.nodes[key].visible = detailed;
+          }
+      }
       const shadow = this.carShadow.children[i];
       shadow.position.set(d.x, 0.05, d.z);
       shadow.rotation.z = -d.heading;
@@ -606,14 +663,17 @@ export class World {
     const target = new T.Vector3(p.x, 0, p.z);
     let position: T.Vector3;
     if (sim.phase === "menu") {
+      const bike = this.vehicle === "motorcycle";
       const orbit = this.reducedMotion ? 0 : Math.sin(elapsed * 0.08) * 0.1;
       position = target
         .clone()
-        .addScaledVector(forward, 7.2 + orbit)
-        .addScaledVector(right, 7.3);
-      position.y = 3.4;
-      target.addScaledVector(right, -2.7).addScaledVector(forward, 0.4);
-      target.y = 0.4;
+        .addScaledVector(forward, (bike ? 3.7 : 7.2) + orbit)
+        .addScaledVector(right, bike ? 3.7 : 7.3);
+      position.y = bike ? 2.0 : 3.4;
+      target
+        .addScaledVector(right, bike ? -1.25 : -2.7)
+        .addScaledVector(forward, 0.2);
+      target.y = bike ? 0.72 : 0.4;
       this.camera.fov = 42;
     } else if (p.crashed) {
       position = target
@@ -625,18 +685,27 @@ export class World {
       this.camera.fov = 58;
     } else if (this.cockpit) {
       position = target.clone().addScaledVector(forward, -0.22);
-      position.y = 0.85;
+      if (this.vehicle === "motorcycle") {
+        position.addScaledVector(forward, 0.18);
+        position.addScaledVector(right, Math.sin(p.lean) * 0.6);
+      }
+      position.y = this.vehicle === "motorcycle" ? 1.29 : 0.85;
       target.addScaledVector(forward, 35);
-      target.y = 0.84;
-      this.camera.fov = 75 + p.speed * 0.08;
+      target.y = this.vehicle === "motorcycle" ? 0.72 : 0.84;
+      this.camera.fov =
+        this.vehicle === "motorcycle"
+          ? 84 + p.speed * 0.04
+          : 75 + p.speed * 0.08;
     } else {
       position = target
         .clone()
         .addScaledVector(
           forward,
-          -8.8 - p.speed * 0.019 - Math.max(0, p.acceleration) * 0.025,
+          -(this.vehicle === "motorcycle" ? 5 : 8.8) -
+            p.speed * 0.019 -
+            Math.max(0, p.acceleration) * 0.025,
         );
-      position.y = 3.1;
+      position.y = this.vehicle === "motorcycle" ? 2.25 : 3.1;
       target.addScaledVector(forward, 10 + p.speed * 0.12);
       target.y = 0.9;
       this.camera.fov = 53 + (this.reducedMotion ? 0 : p.speed * 0.15);

@@ -20,6 +20,9 @@ export class RaceAudio {
   private lastImpact = -1;
   private engine: AudioBufferSourceNode | null = null;
   private engineGain: GainNode | null = null;
+  private bikeEngine: AudioBufferSourceNode | null = null;
+  private bikeGain: GainNode | null = null;
+  private bikeFilter: BiquadFilterNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private skidGain: GainNode | null = null;
@@ -124,7 +127,12 @@ export class RaceAudio {
 
   stop() {
     if (this.context)
-      for (const gain of [this.engineGain, this.windGain, this.skidGain])
+      for (const gain of [
+        this.engineGain,
+        this.bikeGain,
+        this.windGain,
+        this.skidGain,
+      ])
         gain?.gain.setTargetAtTime(0, this.context.currentTime, 0.012);
     for (const source of this.sources) {
       try {
@@ -139,7 +147,7 @@ export class RaceAudio {
   update(sim: Simulation) {
     if (sim.player.crashCount > this.lastCrash) {
       this.lastCrash = sim.player.crashCount;
-      this.explosion();
+      if (sim.player.fire) this.explosion();
     }
     if (sim.phase === "countdown") this.lastCrash = 0;
     const phase = sim.phase;
@@ -264,6 +272,41 @@ export class RaceAudio {
     this.engineGain.connect(compressor);
     compressor.connect(this.master!);
     this.engine.start();
+    // Original uneven-fire four-cylinder motorcycle exhaust. Each cycle has
+    // four separately spaced pressure impulses; no recordings or music.
+    const bikeBuffer = ctx.createBuffer(1, length, sampleRate),
+      b = bikeBuffer.getChannelData(0);
+    let smooth = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / sampleRate,
+        cycle = (t * 50) % 1;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = seed / 2147483648 - 1;
+      smooth = smooth * 0.68 + white * 0.32;
+      let pulse = 0;
+      for (const firing of [0, 0.22, 0.5, 0.72]) {
+        const phase = (cycle - firing + 1) % 1;
+        pulse += Math.exp(-phase * 92);
+      }
+      b[i] =
+        Math.tanh(
+          (pulse - 0.18) * 1.5 +
+            smooth * 0.43 +
+            Math.sin(t * Math.PI * 2 * 100) * 0.12,
+        ) * 0.65;
+    }
+    this.bikeEngine = ctx.createBufferSource();
+    this.bikeEngine.buffer = bikeBuffer;
+    this.bikeEngine.loop = true;
+    this.bikeFilter = ctx.createBiquadFilter();
+    this.bikeFilter.type = "lowpass";
+    this.bikeFilter.Q.value = 0.75;
+    this.bikeGain = ctx.createGain();
+    this.bikeGain.gain.value = 0;
+    this.bikeEngine.connect(this.bikeFilter);
+    this.bikeFilter.connect(this.bikeGain);
+    this.bikeGain.connect(compressor);
+    this.bikeEngine.start();
     const wind = ctx.createBufferSource();
     wind.buffer = noise;
     wind.loop = true;
@@ -309,7 +352,10 @@ export class RaceAudio {
       (sim.phase === "countdown" || sim.phase === "racing") &&
       !document.hidden &&
       !sim.player.crashed;
-    const thresholds = [0, 15, 27, 39, 50, 61, 72, 82];
+    const bike = sim.vehicle === "motorcycle";
+    const thresholds = bike
+      ? [0, 15, 30, 45, 60, 75]
+      : [0, 15, 27, 39, 50, 61, 72, 82];
     let gear = 0;
     for (let i = 0; i < thresholds.length; i++)
       if (p.speed >= thresholds[i]) gear = i + 1;
@@ -325,21 +371,47 @@ export class RaceAudio {
         ? 4300
         : Math.max(2800, 5800 + rev * 6700 + p.throttle * 700);
     if (p.speed < 2) this.engineRpm = 2800 + p.throttle * 2600;
+    if (bike)
+      this.engineRpm =
+        p.speed < 2
+          ? 2400 + p.throttle * 4000
+          : 6500 + rev * 8500 + p.throttle * 600;
     if (gear > this.lastGear && p.speed > 15) this.shiftUntil = now + 0.1;
     this.lastGear = gear;
     const shifting = now < this.shiftUntil;
     this.engine.playbackRate.setTargetAtTime(
-      (this.engineRpm / 6000) * (shifting ? 0.85 : 1),
+      (this.engineRpm / (bike ? 7400 : 6000)) * (shifting ? 0.85 : 1),
       now,
       0.035,
     );
     this.engineFilter.frequency.setTargetAtTime(
-      950 + this.engineRpm * 0.16 + p.throttle * 1800,
+      (bike ? 650 : 950) +
+        this.engineRpm * (bike ? 0.12 : 0.16) +
+        p.throttle * (bike ? 2400 : 1800),
       now,
       0.05,
     );
     this.engineGain.gain.setTargetAtTime(
-      active ? (shifting ? 0.2 : 0.42) * (p.throttle > 0.1 ? 1 : 0.55) : 0,
+      active && !bike
+        ? (shifting ? 0.2 : 0.42) * (p.throttle > 0.1 ? 1 : 0.55)
+        : 0,
+      now,
+      0.025,
+    );
+    this.bikeEngine?.playbackRate.setTargetAtTime(
+      (this.engineRpm / 6000) * (shifting ? 0.82 : 1),
+      now,
+      0.03,
+    );
+    this.bikeFilter?.frequency.setTargetAtTime(
+      800 + this.engineRpm * 0.15 + p.throttle * 1500,
+      now,
+      0.04,
+    );
+    this.bikeGain?.gain.setTargetAtTime(
+      active && bike
+        ? (shifting ? 0.17 : 0.38) * (p.throttle > 0.1 ? 1 : 0.55)
+        : 0,
       now,
       0.025,
     );

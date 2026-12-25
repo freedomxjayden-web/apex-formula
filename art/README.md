@@ -48,3 +48,25 @@ and retains all wheel and cockpit pivots. Use the CLI output to inspect the
 compressed download size after rebuilding.
 
 V1.3 driver joints: `UpperArm_L/R`, `Forearm_L/R`, `Hand_L/R`, `Wrist_L/R`, `Finger_L/R_0..3`, `Thumb_L/R`. Hands are wheel children; analytic two-segment arm IK reaches the wrist. Finger pose forms a fixed grasp, with a short index movement on shifting. `FrontAero` isolates damage visibility.
+
+## NR–01 NIGHT RIDER (1.4)
+
+Original modern race motorcycle and helmeted rider; no imported team logos,
+commercial models, textures, or recordings. Black graphite/carbon surfaces with
+original crimson accents. This is authored stylized realism, not a scan.
+
+- Editable source: `nr01.blend`; generator: `build_bike.py` (Blender 5.2).
+- Runtime: `public/models/nr01.glb`, Meshopt-compressed with bundled decoder.
+- Dimensions: approximately 2.1 m long, 1.46 m wheelbase, 0.324 m tyre radius.
+- Independent nodes: Body, Fork, Spin_F/R, SwingArm, Handlebar, Rider, Helmet;
+  bilateral Hand/Wrist, UpperArm/Forearm, Thigh/Shin/Foot, Thumb, Lever,
+  and four separately articulated fingers per hand.
+- Runtime analytic arm/leg IK keeps grips and pegs attached; controlled fall
+  animation releases hands and boots, grounds the rider, and resets on recovery.
+- Falling is a bounded animation and slide, not a full rigid-body ragdoll.
+- Motorcycle engine audio is original nonmusical uneven-fire pulse/noise synthesis.
+
+Rebuild: run Blender with `-b --python art/build_bike.py`, then use the same
+`gltf-transform meshopt --level medium` process as AF–07, exporting
+`output/nr01-source.glb` to `public/models/nr01.glb`. Preview renders are in
+`output/nr01-{quarter,side,rear,hands}.png` and excluded from version control.
