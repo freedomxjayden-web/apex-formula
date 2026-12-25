@@ -55,6 +55,7 @@ app.innerHTML = `
   <dialog id="help"><div class="help-heading"><span class="eyebrow">DRIVER’S BRIEFING</span><button id="close-help" aria-label="關閉操作指南">×</button></div><h2>先掌握節奏，<br>再挑戰極限。</h2><div class="help-keys"><span><kbd>W / ↑</kbd> 油門</span><span><kbd>S / ↓ / SPACE</kbd> 煞車</span><span><kbd>A D / ← →</kbd> 轉向</span><span><kbd>C</kbd> 切換視角</span><span><kbd>R</kbd> 返回賽道</span><span><kbd>ESC</kbd> 暫停／繼續</span></div><p>直路加速，入彎前收油煞車，出彎再補油。高速急轉會推頭；草地和砂石會降低抓地力。採自動換檔，無需操作離合器。</p><p>超出賽道界線或復位後，該圈不計入最佳成績。每圈須依序通過完整賽道；短途大獎賽共 3 圈，計時練習則可持續挑戰。</p><p class="help-foot">手機請橫向遊玩，左右轉向和油門／煞車可同時按住。</p></dialog>
   <div id="rotate" class="rotate-overlay"><span>↻</span><h2>橫置手機，準備發車。</h2><p>更闊的視野，更準確的走線。<br>比賽會暫停，轉回橫向後可繼續。</p></div>
   <div id="storage-note" class="storage-note" role="status" hidden>瀏覽器儲存不可用；仍可遊玩，本次紀錄不會跨頁保存。</div>
+  <section id="model-loading" class="model-loading" aria-label="賽車載入" aria-live="polite"><div class="loading-emblem">AF<span>07</span></div><span class="eyebrow">SOLIS MOTORSPORT / AF–07</span><h2 id="loading-title">準備你的賽車。</h2><p id="loading-detail">正在載入車模與材質…</p><div class="loading-track"><i></i></div><button id="retry-model" class="secondary-button" hidden>重新載入車模 ↻</button></section>
 `;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -230,6 +231,7 @@ function getInput() {
   return input;
 }
 function start() {
+  if (world.assets.status !== "ready") return;
   clearInputs();
   sim.reset(selectedMode);
   recordMode = selectedMode;
@@ -432,8 +434,13 @@ document
 function updatePhase() {
   const phase = sim.phase;
   if (phase === lastPhase) return;
+  const previousPhase = lastPhase;
   lastPhase = phase;
   document.body.dataset.phase = phase;
+  if (phase === "racing" && previousPhase !== "paused")
+    document.body.classList.add("race-launched");
+  if (phase === "menu" || phase === "countdown")
+    document.body.classList.remove("race-launched");
   $("menu").hidden = phase !== "menu";
   $("hud").hidden = phase === "menu";
   $("pause-panel").hidden = phase !== "paused";
@@ -553,6 +560,7 @@ function updateHUD() {
   if (message !== lastToast) {
     $("toast").textContent = message;
     $("toast").classList.toggle("visible", !!message);
+    $("toast").classList.toggle("record-toast", message.includes("最佳"));
     lastToast = message;
   }
   drawMap();
@@ -608,6 +616,32 @@ function drawMap() {
 
 checkOrientation();
 updatePhase();
+async function loadModel() {
+  $("menu").inert = true;
+  $<HTMLButtonElement>("start").disabled = true;
+  $("model-loading").hidden = false;
+  $("retry-model").hidden = true;
+  $("model-loading").classList.remove("load-error");
+  $("loading-title").textContent = "準備你的賽車。";
+  $("loading-detail").textContent = "正在載入車模與材質…";
+  try {
+    await world.assets.load();
+    world.syncCars(sim, 0, 0);
+    $("model-loading").hidden = true;
+    $("menu").inert = false;
+    $<HTMLButtonElement>("start").disabled = false;
+  } catch {
+    $("loading-title").textContent = "未能載入賽車。";
+    $("loading-detail").textContent = "請檢查網絡連線，然後重試。";
+    $("retry-model").hidden = false;
+    $("model-loading").classList.add("load-error");
+    $("retry-model").focus();
+  }
+}
+$("retry-model").onclick = () => {
+  void loadModel();
+};
+void loadModel();
 world.renderer.setAnimationLoop((milliseconds: number) => {
   const dt = Math.min(Math.max((milliseconds - previous) / 1000, 0), 0.1);
   previous = milliseconds;

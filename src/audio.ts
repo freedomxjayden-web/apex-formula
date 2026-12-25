@@ -3,7 +3,7 @@ import type { Simulation } from "./simulation.ts";
 type Cue = "click" | "countdown" | "go" | "impact" | "finish";
 const files: Cue[] = ["click", "countdown", "go", "impact", "finish"];
 
-/** Plays existing CC0 samples only. No oscillators, synthesis or generated audio. */
+/** CC0 event cues plus nonmusical procedural combustion, wind and tyre friction. */
 export class RaceAudio {
   enabled = true;
   status: "idle" | "loading" | "ready" | "unavailable" = "idle";
@@ -18,6 +18,15 @@ export class RaceAudio {
   private previousImpacts = 0;
   private previousBest: number | null = null;
   private lastImpact = -1;
+  private engine: AudioBufferSourceNode | null = null;
+  private engineGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private skidGain: GainNode | null = null;
+  private shiftUntil = 0;
+  private lastGear = 0;
+  engineRpm = 2800;
+  engineGear = 0;
 
   constructor() {
     try {
@@ -34,6 +43,7 @@ export class RaceAudio {
         this.master = this.context.createGain();
         this.master.gain.value = this.enabled ? 0.28 : 0;
         this.master.connect(this.context.destination);
+        this.buildEngine();
       }
       // Called directly in a real pointer/key event, before awaiting network loads.
       void this.context.resume().catch(() => {});
@@ -112,6 +122,9 @@ export class RaceAudio {
   }
 
   stop() {
+    if (this.context)
+      for (const gain of [this.engineGain, this.windGain, this.skidGain])
+        gain?.gain.setTargetAtTime(0, this.context.currentTime, 0.012);
     for (const source of this.sources) {
       try {
         source.stop();
@@ -157,5 +170,145 @@ export class RaceAudio {
     }
     this.previousImpacts = sim.player.impacts;
     this.previousBest = sim.player.best;
+    this.updateEngine(sim);
+  }
+
+  private buildEngine() {
+    const ctx = this.context!;
+    // A combustion/exhaust loop: broadband turbulent noise gated by six firing
+    // pulses per two crank revolutions. It is a mechanical sound, not music.
+    const sampleRate = ctx.sampleRate,
+      length = sampleRate * 2;
+    const exhaust = ctx.createBuffer(1, length, sampleRate),
+      noise = ctx.createBuffer(1, length, sampleRate);
+    const e = exhaust.getChannelData(0),
+      n = noise.getChannelData(0);
+    let seed = 1949,
+      filtered = 0;
+    for (let i = 0; i < length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = seed / 2147483648 - 1;
+      filtered = filtered * 0.76 + white * 0.24;
+      const t = i / sampleRate,
+        phase = (t * 150) % 1,
+        pulse = Math.exp(-phase * 9);
+      const crank = Math.sin(t * Math.PI * 2 * 50);
+      e[i] =
+        Math.tanh(
+          (pulse - 0.12) * 1.25 +
+            filtered * 0.65 +
+            white * pulse * 0.45 +
+            crank * 0.12,
+        ) * 0.7;
+      n[i] = white;
+    }
+    this.engine = ctx.createBufferSource();
+    this.engine.buffer = exhaust;
+    this.engine.loop = true;
+    this.engineFilter = ctx.createBiquadFilter();
+    this.engineFilter.type = "lowpass";
+    this.engineFilter.frequency.value = 1600;
+    this.engineFilter.Q.value = 0.6;
+    this.engineGain = ctx.createGain();
+    this.engineGain.gain.value = 0;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -16;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.006;
+    compressor.release.value = 0.12;
+    this.engine.connect(this.engineFilter);
+    this.engineFilter.connect(this.engineGain);
+    this.engineGain.connect(compressor);
+    compressor.connect(this.master!);
+    this.engine.start();
+    const wind = ctx.createBufferSource();
+    wind.buffer = noise;
+    wind.loop = true;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = "lowpass";
+    windFilter.frequency.value = 900;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0;
+    wind.connect(windFilter);
+    windFilter.connect(this.windGain);
+    this.windGain.connect(this.master!);
+    wind.start();
+    const skid = ctx.createBufferSource();
+    skid.buffer = noise;
+    skid.loop = true;
+    const skidFilter = ctx.createBiquadFilter();
+    skidFilter.type = "bandpass";
+    skidFilter.frequency.value = 2200;
+    skidFilter.Q.value = 2.5;
+    this.skidGain = ctx.createGain();
+    this.skidGain.gain.value = 0;
+    skid.connect(skidFilter);
+    skidFilter.connect(this.skidGain);
+    this.skidGain.connect(this.master!);
+    skid.start();
+  }
+
+  private updateEngine(sim: Simulation) {
+    if (
+      !this.context ||
+      !this.engine ||
+      !this.engineGain ||
+      !this.engineFilter ||
+      !this.windGain ||
+      !this.skidGain
+    )
+      return;
+    const p = sim.player,
+      ctx = this.context,
+      now = ctx.currentTime;
+    const active =
+      this.enabled &&
+      (sim.phase === "countdown" || sim.phase === "racing") &&
+      !document.hidden;
+    const thresholds = [0, 15, 27, 39, 50, 61, 72, 82];
+    let gear = 0;
+    for (let i = 0; i < thresholds.length; i++)
+      if (p.speed >= thresholds[i]) gear = i + 1;
+    this.engineGear = p.speed < 0.5 ? 0 : gear;
+    const lower = thresholds[Math.max(0, gear - 1)],
+      upper = thresholds[gear] ?? 93;
+    const rev = Math.max(
+      0,
+      Math.min(1, (p.speed - lower) / Math.max(1, upper - lower)),
+    );
+    this.engineRpm =
+      sim.phase === "countdown"
+        ? 4300
+        : Math.max(2800, 5800 + rev * 6700 + p.throttle * 700);
+    if (p.speed < 2) this.engineRpm = 2800 + p.throttle * 2600;
+    if (gear > this.lastGear && p.speed > 15) this.shiftUntil = now + 0.1;
+    this.lastGear = gear;
+    const shifting = now < this.shiftUntil;
+    this.engine.playbackRate.setTargetAtTime(
+      (this.engineRpm / 6000) * (shifting ? 0.85 : 1),
+      now,
+      0.035,
+    );
+    this.engineFilter.frequency.setTargetAtTime(
+      950 + this.engineRpm * 0.16 + p.throttle * 1800,
+      now,
+      0.05,
+    );
+    this.engineGain.gain.setTargetAtTime(
+      active ? (shifting ? 0.2 : 0.42) * (p.throttle > 0.1 ? 1 : 0.55) : 0,
+      now,
+      0.025,
+    );
+    this.windGain.gain.setTargetAtTime(
+      active ? Math.min(0.25, p.speed * p.speed * 0.000027) : 0,
+      now,
+      0.06,
+    );
+    this.skidGain.gain.setTargetAtTime(
+      active ? Math.min(0.22, p.skid * 0.24) : 0,
+      now,
+      0.035,
+    );
   }
 }

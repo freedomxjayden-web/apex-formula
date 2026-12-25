@@ -18,4 +18,9 @@ Files are existing nonmusical sound effects, copied without altering their audio
 | finish.wav | confirmation_003.wav | Chequered flag |
 | impact.wav | drop_004.wav | Barrier impact cue |
 
-Runtime playback adjusts volume only. No music or generated audio is included.
+These five CC0 files are played with volume changes only.
+
+Continuous engine, exhaust, wind and tyre-friction effects are original nonmusical
+Web Audio synthesis in `src/audio.ts`. They use turbulent noise and mechanical
+combustion pulses with speed-dependent playback, filtering and gain; they are not
+recordings of an actual Formula 1 engine. No music is included.

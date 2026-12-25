@@ -1,4 +1,7 @@
 import * as T from "three";
+import { CarLibrary, animateCar } from "./car.ts";
+import { RaceEffects } from "./effects.ts";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   at,
@@ -40,23 +43,6 @@ function box(
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  parent.add(mesh);
-  return mesh;
-}
-function tube(
-  parent: T.Object3D,
-  points: number[][],
-  radius: number,
-  color: number,
-) {
-  const path = new T.CatmullRomCurve3(
-    points.map((p) => new T.Vector3(...(p as [number, number, number]))),
-  );
-  const mesh = new T.Mesh(
-    new T.TubeGeometry(path, 16, radius, 6, false),
-    mat(color, 0.4, 0.5),
-  );
-  mesh.castShadow = true;
   parent.add(mesh);
   return mesh;
 }
@@ -139,190 +125,6 @@ function mergeStatic(root: T.Object3D) {
   }
 }
 
-export function makeCar(color: number, id: number) {
-  const group = new T.Group();
-  const dark = 0x151b1d,
-    white = 0xf6f2e7;
-  box(group, 1.9, 0.16, 4.5, dark, 0, 0.3, -0.12);
-  // Sculpted body cross sections, with a long, narrow front nose.
-  const sections = [
-    [-2.1, 0.44, 0.5],
-    [-1.55, 0.55, 0.95],
-    [-0.75, 0.57, 1.22],
-    [0.25, 0.43, 0.95],
-    [1.3, 0.25, 0.68],
-    [2.3, 0.18, 0.46],
-  ];
-  const vertices: number[] = [],
-    indices: number[] = [];
-  sections.forEach(([z, w, h]) =>
-    vertices.push(-w, 0.35, z, w, 0.35, z, w * 0.78, h, z, -w * 0.78, h, z),
-  );
-  for (let i = 0; i < sections.length - 1; i++)
-    for (let j = 0; j < 4; j++) {
-      const a = i * 4 + j,
-        b = i * 4 + ((j + 1) % 4),
-        c = b + 4,
-        d = a + 4;
-      indices.push(a, b, d, b, c, d);
-    }
-  indices.push(0, 3, 1, 1, 3, 2, 20, 21, 23, 21, 22, 23);
-  const geo = new T.BufferGeometry();
-  geo.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  const shell = new T.Mesh(geo, mat(color, 0.3, 0.35));
-  shell.castShadow = true;
-  group.add(shell);
-  // Sidepods taper into the rear floor.
-  for (const side of [-1, 1]) {
-    const pod = box(
-      group,
-      0.62,
-      0.44,
-      1.75,
-      color,
-      side * 0.8,
-      0.56,
-      -0.52,
-      true,
-    );
-    pod.rotation.y = side * -0.1;
-    box(group, 0.45, 0.1, 0.65, dark, side * 0.8, 0.81, 0.09);
-    box(group, 0.58, 0.025, 1.03, white, side * 0.8, 0.8, -0.62);
-    for (const z of [-1.58, 1.55]) {
-      tube(
-        group,
-        [
-          [side * 0.3, 0.4, z - 0.3],
-          [side * 1.38, 0.47, z],
-        ],
-        0.035,
-        dark,
-      );
-      tube(
-        group,
-        [
-          [side * 0.3, 0.6, z + 0.3],
-          [side * 1.38, 0.47, z],
-        ],
-        0.035,
-        dark,
-      );
-    }
-  }
-  const cockpit = new T.Mesh(new T.SphereGeometry(0.45, 16, 10), mat(dark));
-  cockpit.scale.set(0.85, 0.37, 1.35);
-  cockpit.position.set(0, 0.99, -0.03);
-  group.add(cockpit);
-  const helmet = new T.Mesh(
-    new T.SphereGeometry(0.235, 20, 12),
-    mat(0xf7e7aa, 0.27, 0.15),
-  );
-  helmet.userData.dynamic = true;
-  group.userData.helmet = helmet;
-  helmet.position.set(0, 1.13, -0.2);
-  group.add(helmet);
-  box(group, 0.36, 0.085, 0.21, dark, 0, 1.16, -0.025);
-  tube(
-    group,
-    [
-      [-0.4, 1.05, -0.5],
-      [-0.46, 1.44, -0.12],
-      [0, 1.47, 0.54],
-      [0.46, 1.44, -0.12],
-      [0.4, 1.05, -0.5],
-    ],
-    0.055,
-    dark,
-  );
-  tube(
-    group,
-    [
-      [0, 0.85, 0.83],
-      [0, 1.47, 0.54],
-    ],
-    0.043,
-    dark,
-  );
-  box(group, 0.4, 0.35, 0.6, color, 0, 1.13, -1.05, true);
-  box(group, 0.22, 0.02, 0.3, dark, 0, 1.32, -0.95);
-  // Multi-element wings and end plates.
-  for (let i = 0; i < 3; i++) {
-    box(
-      group,
-      3.05,
-      0.055,
-      0.19,
-      i === 0 ? color : dark,
-      0,
-      0.27 + i * 0.065,
-      2.25 - i * 0.2,
-      true,
-    );
-    box(
-      group,
-      2.55,
-      0.07,
-      0.22,
-      i === 2 ? dark : color,
-      0,
-      1.1 + i * 0.13,
-      -2.15 - i * 0.13,
-      true,
-    );
-  }
-  for (const side of [-1, 1]) {
-    box(group, 0.055, 0.36, 0.91, color, side * 1.5, 0.38, 2.12, true);
-    box(group, 0.065, 0.64, 0.8, color, side * 1.25, 1.17, -2.22, true);
-    box(group, 0.07, 0.7, 0.14, dark, side * 0.52, 0.77, -2.15);
-  }
-  box(group, 0.15, 0.12, 0.1, 0xff2f1d, 0, 0.48, -2.4);
-  const wheels: T.Group[] = [];
-  const tireGeo = new T.CylinderGeometry(0.48, 0.48, 0.48, 24);
-  const rimGeo = new T.CylinderGeometry(0.26, 0.26, 0.495, 16);
-  const ringGeo = new T.TorusGeometry(0.36, 0.016, 4, 28);
-  for (const z of [1.5, -1.6])
-    for (const side of [-1, 1]) {
-      const wheel = new T.Group();
-      wheel.position.set(side * 1.28, 0.49, z);
-      wheel.userData.dynamic = true;
-      const tire = new T.Mesh(tireGeo, mat(0x171b1b, 0.96));
-      tire.rotation.z = Math.PI / 2;
-      tire.castShadow = true;
-      wheel.add(tire);
-      const rim = new T.Mesh(rimGeo, mat(0x444b4b, 0.45, 0.7));
-      rim.rotation.z = Math.PI / 2;
-      wheel.add(rim);
-      for (const x of [-0.246, 0.246]) {
-        const ring = new T.Mesh(ringGeo, mat(0xe8bf41, 0.75));
-        ring.rotation.y = Math.PI / 2;
-        ring.position.x = x;
-        wheel.add(ring);
-      }
-      group.add(wheel);
-      wheels.push(wheel);
-    }
-  const number = new T.Mesh(
-    new T.PlaneGeometry(0.28, 0.5),
-    new T.MeshBasicMaterial({
-      map: label(
-        String(id === 0 ? "07" : id * 9 + 11),
-        "#fff9ed",
-        "#e83e25",
-        128,
-        0.56,
-      ),
-    }),
-  );
-  number.rotation.x = -Math.PI / 2;
-  number.position.set(0, 0.79, 0.9);
-  group.add(number);
-  group.userData.wheels = wheels;
-  mergeStatic(group);
-  return group;
-}
-
 function asphaltTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -385,8 +187,12 @@ export class World {
   scene = new T.Scene();
   camera = new T.PerspectiveCamera(49, 1, 0.15, 2600);
   cars: T.Group[] = [];
-  sun = new T.DirectionalLight(0xfff2d5, 3.1);
+  assets = new CarLibrary();
+  effects: RaceEffects;
+  sun = new T.DirectionalLight(0xfff2d5, 2.8);
   cockpit = false;
+  private sky: T.Mesh;
+  private contactMap: T.CanvasTexture;
   reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   quality = "high";
   private cameraReady = false;
@@ -400,12 +206,44 @@ export class World {
     });
     this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.05;
+    const studio = new RoomEnvironment();
+    const pmrem = new T.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(studio, 0.06).texture;
+    this.scene.environmentIntensity = 0.38;
+    studio.dispose();
+    pmrem.dispose();
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.scene.background = new T.Color(0xc2d8df);
+    this.sky = new T.Mesh(
+      new T.SphereGeometry(1800, 24, 16),
+      new T.ShaderMaterial({
+        side: T.BackSide,
+        depthWrite: false,
+        toneMapped: false,
+        vertexShader: `varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        fragmentShader: `varying vec3 vDir;void main(){vec3 d=normalize(vDir);float h=pow(max(d.y,0.),.55);vec3 color=mix(vec3(.69,.79,.84),vec3(.10,.28,.52),h);float sun=dot(d,normalize(vec3(-75.,150.,100.)));color+=vec3(.9,.77,.5)*pow(max(0.,sun),650.)*.5;gl_FragColor=vec4(color,1.);
+#include <colorspace_fragment>
+}`,
+      }),
+    );
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+    const contact = document.createElement("canvas");
+    contact.width = 128;
+    contact.height = 256;
+    const cc = contact.getContext("2d")!;
+    const gradient = cc.createRadialGradient(64, 128, 9, 64, 128, 110);
+    gradient.addColorStop(0, "rgba(0,0,0,.8)");
+    gradient.addColorStop(0.5, "rgba(0,0,0,.45)");
+    gradient.addColorStop(1, "rgba(0,0,0,0)");
+    cc.fillStyle = gradient;
+    cc.fillRect(0, 0, 128, 256);
+    this.contactMap = new T.CanvasTexture(contact);
+
     this.scene.fog = new T.Fog(0xc2d8df, 650, 1900);
-    this.scene.add(new T.HemisphereLight(0xe8f1ff, 0x6a7043, 2.1));
+    this.scene.add(new T.HemisphereLight(0xe8f1ff, 0x6a7043, 1.35));
     this.sun.position.set(-100, 160, 110);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -449,6 +287,7 @@ export class World {
     mergeStatic(this.scene);
     this.carShadow = new T.Group();
     this.scene.add(this.carShadow);
+    this.effects = new RaceEffects(this.scene);
     this.resize();
   }
   kerbs() {
@@ -658,24 +497,8 @@ export class World {
       hill.scale.set(220 + rand() * 180, 100 + rand() * 90, 220 + rand() * 180);
       this.scene.add(hill);
     }
-    const clouds = new T.InstancedMesh(
-      new T.SphereGeometry(1, 12, 8),
-      new T.MeshBasicMaterial({ color: 0xf2f2e6, fog: true }),
-      32,
-    );
-    for (let i = 0; i < 32; i++) {
-      dummy.position.set(
-        (rand() - 0.5) * 3000,
-        210 + rand() * 160,
-        (rand() - 0.5) * 3000,
-      );
-      dummy.scale.set(45 + rand() * 65, 5 + rand() * 8, 15 + rand() * 30);
-      dummy.rotation.set(0, rand() * Math.PI, 0);
-      dummy.updateMatrix();
-      clouds.setMatrixAt(i, dummy.matrix);
-    }
-    this.scene.add(clouds);
   }
+
   signage() {
     const p = at(12);
     const gantry = new T.Group();
@@ -731,18 +554,20 @@ export class World {
         this.scene.add(sign);
       }
   }
-  syncCars(sim: Simulation) {
+  syncCars(sim: Simulation, dt: number, elapsed: number) {
+    if (this.assets.status !== "ready") return;
     while (this.cars.length < sim.drivers.length) {
       const i = this.cars.length;
-      const car = makeCar(sim.drivers[i].color, i);
+      const car = this.assets.create(sim.drivers[i].color);
       this.scene.add(car);
       this.cars.push(car);
       const shadow = new T.Mesh(
-        new T.PlaneGeometry(3.6, 6.1),
+        new T.PlaneGeometry(2.8, 6.1),
         new T.MeshBasicMaterial({
           color: 0x14231b,
+          map: this.contactMap,
           transparent: true,
-          opacity: 0.12,
+          opacity: 0.48,
           depthWrite: false,
         }),
       );
@@ -757,23 +582,23 @@ export class World {
       if (!d) return;
       car.position.set(d.x, 0, d.z);
       car.rotation.y = d.heading;
-      car.rotation.z = this.reducedMotion
-        ? 0
-        : -d.steer * 0.008 * Math.min(d.speed / 30, 1.5);
-      (car.userData.helmet as T.Mesh).visible = !(
-        i === 0 &&
-        this.cockpit &&
-        sim.phase !== "menu"
+      animateCar(
+        car,
+        d,
+        dt,
+        elapsed,
+        i === 0 && this.cockpit && sim.phase !== "menu",
+        this.reducedMotion,
+        sim.phase === "racing",
       );
-      const wheels = car.userData.wheels as T.Group[];
-      wheels[0].rotation.y = wheels[1].rotation.y = d.steer * 0.32;
       const shadow = this.carShadow.children[i];
       shadow.position.set(d.x, 0.05, d.z);
       shadow.rotation.z = -d.heading;
     });
   }
   update(sim: Simulation, dt: number, elapsed: number) {
-    this.syncCars(sim);
+    this.syncCars(sim, dt, elapsed);
+    this.effects.update(sim, dt, this.reducedMotion);
     const p = sim.player;
     const forward = new T.Vector3(Math.sin(p.heading), 0, Math.cos(p.heading));
     const right = new T.Vector3(Math.cos(p.heading), 0, -Math.sin(p.heading));
@@ -783,29 +608,37 @@ export class World {
       const orbit = this.reducedMotion ? 0 : Math.sin(elapsed * 0.08) * 0.1;
       position = target
         .clone()
-        .addScaledVector(forward, 9 + orbit)
-        .addScaledVector(right, 8.5);
-      position.y = 4.6;
-      target.addScaledVector(right, -3.3).addScaledVector(forward, 0.4);
+        .addScaledVector(forward, 7.2 + orbit)
+        .addScaledVector(right, 7.3);
+      position.y = 3.4;
+      target.addScaledVector(right, -2.7).addScaledVector(forward, 0.4);
       target.y = 0.4;
       this.camera.fov = 42;
     } else if (this.cockpit) {
-      position = target.clone().addScaledVector(forward, -0.4);
-      position.y = 1.32;
+      position = target.clone().addScaledVector(forward, -0.22);
+      position.y = 1.12;
       target.addScaledVector(forward, 35);
-      target.y = 1.2;
+      target.y = 1.0;
       this.camera.fov = 75 + p.speed * 0.08;
     } else {
       position = target
         .clone()
-        .addScaledVector(forward, -10.8 - p.speed * 0.018);
-      position.y = 4.8;
+        .addScaledVector(
+          forward,
+          -8.8 - p.speed * 0.019 - Math.max(0, p.acceleration) * 0.025,
+        );
+      position.y = 3.1;
       target.addScaledVector(forward, 10 + p.speed * 0.12);
       target.y = 0.9;
-      this.camera.fov = 52 + (this.reducedMotion ? 0 : p.speed * 0.12);
+      this.camera.fov = 53 + (this.reducedMotion ? 0 : p.speed * 0.15);
     }
-    if (!this.reducedMotion && sim.phase === "racing")
-      position.y += (Math.sin(elapsed * 29) * 0.012 * p.speed) / 90;
+    if (!this.reducedMotion && sim.phase === "racing") {
+      const kerb = Math.abs(p.offset) > 8.2 && Math.abs(p.offset) < 9.6;
+      position.y +=
+        (Math.sin(elapsed * 29) * (kerb ? 0.035 : 0.009) * p.speed) / 60;
+      position.y +=
+        Math.sin(elapsed * 48) * Math.min(0.07, p.impactForce * 0.003);
+    }
     if (!this.cameraReady) {
       this.camera.position.copy(position);
       this.cameraTarget.copy(target);
@@ -821,6 +654,7 @@ export class World {
       this.cameraTarget.lerp(target, smooth);
     }
     this.camera.lookAt(this.cameraTarget);
+    this.sky.position.copy(this.camera.position);
     this.camera.updateProjectionMatrix();
     this.sun.position.set(p.x - 75, 150, p.z + 100);
     this.sun.target.position.set(p.x, 0, p.z);
@@ -831,6 +665,7 @@ export class World {
   }
   setQuality(quality: string) {
     this.quality = quality;
+    this.effects.quality = quality;
     this.renderer.shadowMap.enabled = quality === "high";
     this.resize();
   }

@@ -15,6 +15,7 @@ export type Phase = "menu" | "countdown" | "racing" | "paused" | "finished";
 export interface Input {
   throttle: number;
   brake: number;
+  /** Driver's perspective: -1 left, +1 right. Forward is local +Z. */
   steer: number;
 }
 export interface Driver {
@@ -40,6 +41,13 @@ export interface Driver {
   lane: number;
   stuck: number;
   impacts: number;
+  acceleration: number;
+  throttle: number;
+  brake: number;
+  skid: number;
+  impactForce: number;
+  wheelTravel: number;
+  recovery: number;
 }
 export const LAPS = 3;
 export const DT = 1 / 120;
@@ -110,6 +118,13 @@ export class Simulation {
         lane,
         stuck: 0,
         impacts: 0,
+        acceleration: 0,
+        throttle: 0,
+        brake: 0,
+        skid: 0,
+        impactForce: 0,
+        wheelTravel: 0,
+        recovery: 0,
       };
     });
   }
@@ -139,6 +154,10 @@ export class Simulation {
     driver.stuck = 0;
     driver.distance = wrap(distance, LENGTH);
     driver.progress -= 5;
+    driver.acceleration = 0;
+    driver.skid = 0;
+    driver.impactForce = 0;
+    driver.recovery++;
     if (driver.id === 0) this.announce("已返回賽道 · 此圈不計成績");
   }
   aiInput(d: Driver): Input {
@@ -155,7 +174,7 @@ export class Simulation {
     const p = at(d.distance + look, lane);
     const error = angleDiff(Math.atan2(p.x - d.x, p.z - d.z), d.heading);
     const steer = clamp(
-      Math.atan2(2 * 3.5 * Math.sin(error), look) / 0.43,
+      -Math.atan2(2 * 3.5 * Math.sin(error), look) / 0.43,
       -1,
       1,
     );
@@ -200,6 +219,10 @@ export class Simulation {
     if (this.mode === "race" && this.player.finished) this.phase = "finished";
   }
   integrate(d: Driver, input: Input, dt: number) {
+    const previousSpeed = d.speed;
+    d.throttle = clamp(input.throttle, 0, 1);
+    d.brake = clamp(input.brake, 0, 1);
+    d.impactForce = Math.max(0, d.impactForce - dt * 45);
     d.steer += (clamp(input.steer, -1, 1) - d.steer) * Math.min(1, dt * 7);
     const off = Math.abs(d.offset);
     const surface =
@@ -221,10 +244,23 @@ export class Simulation {
       0,
       91,
     );
-    const turn = (d.speed / 3.5) * Math.tan(d.steer * 0.43);
+    // Camera looks along +Z: its screen-right vector is (-cos(h), 0, sin(h)).
+    // Thus right input must DECREASE yaw. AI uses the same convention.
+    const turn = -(d.speed / 3.5) * Math.tan(d.steer * 0.43);
     const lateralLimit =
       ((13 + d.speed * d.speed * 0.0024) * grip) / Math.max(d.speed, 1);
     d.heading += clamp(turn, -lateralLimit, lateralLimit) * dt;
+    d.skid =
+      surface === "road"
+        ? clamp(
+            Math.max(0, Math.abs(turn) / Math.max(0.01, lateralLimit) - 0.85) *
+              0.6 +
+              (d.brake > 0.75 && d.speed > 22 ? 0.4 : 0),
+            0,
+            1,
+          )
+        : 0;
+    d.wheelTravel += d.speed * dt;
     d.x += Math.sin(d.heading) * d.speed * dt;
     d.z += Math.cos(d.heading) * d.speed * dt;
     const n = nearest(d.x, d.z, d.distance);
@@ -237,9 +273,11 @@ export class Simulation {
       const inward = n.heading - side * 0.12;
       d.heading += angleDiff(inward, d.heading) * 0.3;
       d.speed *= 0.66;
+      d.impactForce = Math.max(d.impactForce, previousSpeed * 0.55);
       d.impacts++;
       d.offset = side * limit;
     }
+    d.acceleration = (d.speed - previousSpeed) / dt;
     if (Math.abs(d.offset) > HALF_WIDTH + 1.5) {
       d.valid = false;
       if (d.id === 0 && this.time > this.messageUntil)
